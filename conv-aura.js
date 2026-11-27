@@ -25,9 +25,10 @@
   const readNowMs = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
 
   const RUNNING_SEL =
-    '[data-testid="input-cancel-button"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-testid="agent-loading"], [data-testid="thinking-collapsible-trigger"][data-op-thought-state="streaming"]';
+    '[data-testid="input-cancel-button"],[data-testid="stop-button"],[data-testid="cancel-button"],[data-testid="agent-loading"],[data-testid="thinking-collapsible-trigger"][data-op-thought-state="streaming"]';
   const DECISION_SEL = '[data-testid="interaction-takeover-card"], [data-testid="side-question-panel"]';
   const SUBAGENT_SEL = '[data-testid="subagent-tab-conversation"]';
+  const RUN_EXCL = SUBAGENT_SEL + ',[data-side-panel-body],[data-testid="side-question-panel"]';
   const CV_SEL = '[data-testid="conversation-view"]';
 
   function isWithinScope(el, scope) {
@@ -41,16 +42,16 @@
     return !allViews || allViews.length <= 1;
   }
 
-  function isLiveMatchedIndicator(el, sel, syncVis = false, scope = null) {
+  function isLiveMatchedIndicator(el, sel, syncVis = false, scope = null, ex = SUBAGENT_SEL) {
     return !!(
       el && el.isConnected === true && typeof el.nodeType === 'number' && isF(el.matches) &&
-      el.matches(sel) && !el.closest?.(SUBAGENT_SEL) && isWithinScope(el, scope) && isVisibleAuraNode(el, syncVis)
+      el.matches(sel) && !el.closest?.(ex) && isWithinScope(el, scope) && isVisibleAuraNode(el, syncVis)
     );
   }
 
-  function queryScopedIndicator(scope, sel, syncVis) {
+  function queryScopedIndicator(scope, sel, syncVis, ex = SUBAGENT_SEL) {
     for (const n of scope.querySelectorAll(sel)) {
-      if (n.closest?.(SUBAGENT_SEL)) continue;
+      if (n.closest?.(ex)) continue;
       if (isVisibleAuraNode(n, syncVis)) return n;
     }
     const d = getD();
@@ -58,7 +59,7 @@
       const allViews = d.querySelectorAll(CV_SEL);
       const singlePane = !allViews || allViews.length <= 1;
       for (const n of d.querySelectorAll(sel)) {
-        if (n.closest?.(SUBAGENT_SEL)) continue;
+        if (n.closest?.(ex)) continue;
         const ownerView = n.closest?.(CV_SEL) || null;
         if (ownerView && ownerView !== scope) continue;
         if (!ownerView && !singlePane) continue;
@@ -68,25 +69,25 @@
     return null;
   }
 
-  function queryCachedScope(cache, sel, syncOpt, scopeEl) {
+  function queryCachedScope(cache, sel, syncOpt, scopeEl, ex = SUBAGENT_SEL) {
     const d = getD();
     if (!d) return false;
     const scope = isF(scopeEl?.querySelectorAll) ? scopeEl : d;
     const syncVis = wantSyncVis(syncOpt), now = readNowMs();
     const cur = cache.get(scope);
     if (cur && cur.ep === cacheEpoch && cur.at >= 0 && M.abs(now - cur.at) < 200 && (!syncVis || cur.sync)) return cur.val;
-    if (cur && isLiveMatchedIndicator(cur.el, sel, syncVis, scope)) {
+    if (cur && isLiveMatchedIndicator(cur.el, sel, syncVis, scope, ex)) {
       cur.ep = cacheEpoch; cur.val = true; cur.at = now; cur.sync = syncVis;
       return true;
     }
-    const el = queryScopedIndicator(scope, sel, syncVis);
+    const el = queryScopedIndicator(scope, sel, syncVis, ex);
     const val = !!el;
     cache.set(scope, { ep: cacheEpoch, val, at: now, el, sync: syncVis });
     return val;
   }
 
   function isConvRunning(syncOpt = false, scopeEl = null) {
-    return queryCachedScope(runCache, RUNNING_SEL, syncOpt, scopeEl);
+    return queryCachedScope(runCache, RUNNING_SEL, syncOpt, scopeEl, RUN_EXCL);
   }
 
   function isAwaitingDecision(syncOpt = false, scopeEl = null) {

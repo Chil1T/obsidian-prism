@@ -440,8 +440,9 @@ test('mountOrSyncSettingsSection mounts all 27 settings (including omniModule, l
     await new Promise((r) => setTimeout(r, 25));
     assert.equal(clipboardWrites.length, 1);
     const exportedObj = JSON.parse(clipboardWrites[0]);
-    assert.equal(Object.keys(exportedObj.settings).length, 47);
+    assert.equal(Object.keys(exportedObj.settings).length, 48);
     assert.equal(exportedObj.settings.homeGlow, true);
+    assert.equal(exportedObj.settings.sidePanelVerticalTabs, 'off');
     assert.equal(exportedObj.settings.darkAura, 'balanced');
     assert.equal(exportedObj.settings.darkAuraStyle, 'prism');
     assert.equal(exportedObj.settings.convRipple, 'off');
@@ -993,11 +994,12 @@ test('Channel 9 hot-reload destroys stale settings node (clearing thought handle
 test('settings-panel export/import/reset regression for ext-beta4 settings and periodicModelPicker 3-state roundtrip', () => {
   const { buildSanitizedConfigExport, validateImportedConfigJson, getDefaultSettingsPatch } = settingsPanel;
 
-  // 1. getDefaultSettingsPatch includes all 47 keys (ext-beta4 + periodicModelPicker 3-state) with exact defaults
+  // 1. getDefaultSettingsPatch includes all 48 keys (ext-beta4 + sidePanelVerticalTabs + periodicModelPicker 3-state) with exact defaults
   const defaults = getDefaultSettingsPatch();
-  assert.equal(Object.keys(defaults).length, 47);
+  assert.equal(Object.keys(defaults).length, 48);
   assert.equal(defaults.telemetryQuotaMode, 'compact');
   assert.equal(defaults.projectPartitions, 'off');
+  assert.equal(defaults.sidePanelVerticalTabs, 'off');
   assert.equal(defaults.performanceMode, 'balanced');
   assert.equal(defaults.ignoreReducedMotion, false);
   assert.equal(defaults.chatFont, 'default');
@@ -1011,6 +1013,7 @@ test('settings-panel export/import/reset regression for ext-beta4 settings and p
     {
       telemetryQuotaMode: 'both',
       projectPartitions: 'on',
+      sidePanelVerticalTabs: 'on',
       performanceMode: 'quality',
       ignoreReducedMotion: true,
       chatFont: 'harmony',
@@ -1024,6 +1027,7 @@ test('settings-panel export/import/reset regression for ext-beta4 settings and p
   );
   assert.equal(exportedValid.settings.telemetryQuotaMode, 'both');
   assert.equal(exportedValid.settings.projectPartitions, 'on');
+  assert.equal(exportedValid.settings.sidePanelVerticalTabs, 'on');
   assert.equal(exportedValid.settings.performanceMode, 'quality');
   assert.equal(exportedValid.settings.ignoreReducedMotion, true);
   assert.equal(exportedValid.settings.chatFont, 'harmony');
@@ -1035,16 +1039,18 @@ test('settings-panel export/import/reset regression for ext-beta4 settings and p
   // Roundtrip export -> import preserves all 3 periodicModelPicker states + all ext-beta4 keys
   for (const ppMode of ['standard', 'keyboard3d', 'off']) {
     const exp = buildSanitizedConfigExport(
-      { periodicModelPicker: ppMode, telemetryQuotaMode: 'both', projectPartitions: 'on', performanceMode: 'performance' },
+      { periodicModelPicker: ppMode, telemetryQuotaMode: 'both', projectPartitions: 'on', sidePanelVerticalTabs: 'on', performanceMode: 'performance' },
       null,
       '1.0.8'
     );
     assert.equal(exp.settings.periodicModelPicker, ppMode);
+    assert.equal(exp.settings.sidePanelVerticalTabs, 'on');
     const imp = validateImportedConfigJson(JSON.stringify(exp));
     assert.equal(imp.ok, true);
     assert.equal(imp.settings.periodicModelPicker, ppMode);
     assert.equal(imp.settings.telemetryQuotaMode, 'both');
     assert.equal(imp.settings.projectPartitions, 'on');
+    assert.equal(imp.settings.sidePanelVerticalTabs, 'on');
     assert.equal(imp.settings.performanceMode, 'performance');
   }
 
@@ -1053,6 +1059,7 @@ test('settings-panel export/import/reset regression for ext-beta4 settings and p
     {
       telemetryQuotaMode: 'invalid-quota',
       projectPartitions: true,
+      sidePanelVerticalTabs: true,
       performanceMode: 'eco',
       ignoreReducedMotion: 'on',
       chatFont: 'custom',
@@ -1066,6 +1073,7 @@ test('settings-panel export/import/reset regression for ext-beta4 settings and p
   );
   assert.equal(exportedNormalized.settings.telemetryQuotaMode, 'compact');
   assert.equal(exportedNormalized.settings.projectPartitions, 'on');
+  assert.equal(exportedNormalized.settings.sidePanelVerticalTabs, 'on');
   assert.equal(exportedNormalized.settings.performanceMode, 'performance');
   assert.equal(exportedNormalized.settings.ignoreReducedMotion, true);
   assert.equal(exportedNormalized.settings.chatFont, 'custom');
@@ -1081,6 +1089,7 @@ test('settings-panel export/import/reset regression for ext-beta4 settings and p
   const exportedAutoFalse = buildSanitizedConfigExport(
     {
       projectPartitions: false,
+      sidePanelVerticalTabs: false,
       performanceMode: 'auto',
       ignoreReducedMotion: 'off',
       chatFontCustom: 12345,
@@ -1091,6 +1100,7 @@ test('settings-panel export/import/reset regression for ext-beta4 settings and p
     '1.0.8'
   );
   assert.equal(exportedAutoFalse.settings.projectPartitions, 'off');
+  assert.equal(exportedAutoFalse.settings.sidePanelVerticalTabs, 'off');
   assert.equal(exportedAutoFalse.settings.performanceMode, 'balanced');
   assert.equal(exportedAutoFalse.settings.ignoreReducedMotion, false);
   assert.equal(exportedAutoFalse.settings.chatFontCustom, '');
@@ -1103,6 +1113,7 @@ test('settings-panel export/import/reset regression for ext-beta4 settings and p
       settings: {
         telemetryQuotaMode: 'both',
         projectPartitions: 'on',
+        sidePanelVerticalTabs: 'on',
         performanceMode: 'performance',
         ignoreReducedMotion: true,
         chatFont: 'custom',
@@ -1117,6 +1128,7 @@ test('settings-panel export/import/reset regression for ext-beta4 settings and p
   assert.deepEqual(importedValid.settings, {
     telemetryQuotaMode: 'both',
     projectPartitions: 'on',
+    sidePanelVerticalTabs: 'on',
     performanceMode: 'performance',
     ignoreReducedMotion: true,
     chatFont: 'custom',
@@ -1130,6 +1142,7 @@ test('settings-panel export/import/reset regression for ext-beta4 settings and p
     JSON.stringify({
       settings: {
         projectPartitions: true,
+        sidePanelVerticalTabs: true,
         performanceMode: 'auto',
         ignoreReducedMotion: 'on',
         chatFont: 'noto-sans',
@@ -1142,6 +1155,7 @@ test('settings-panel export/import/reset regression for ext-beta4 settings and p
   );
   assert.equal(importedCoerced.ok, true);
   assert.equal(importedCoerced.settings.projectPartitions, 'on');
+  assert.equal(importedCoerced.settings.sidePanelVerticalTabs, 'on');
   assert.equal(importedCoerced.settings.performanceMode, 'balanced');
   assert.equal(importedCoerced.settings.ignoreReducedMotion, true);
   assert.equal(importedCoerced.settings.chatFont, 'noto-sans');
@@ -1173,6 +1187,7 @@ test('settings-panel export/import/reset regression for ext-beta4 settings and p
     JSON.stringify({
       settings: {
         projectPartitions: false,
+        sidePanelVerticalTabs: false,
         performanceMode: 'eco',
         ignoreReducedMotion: 'off',
       },
@@ -1180,6 +1195,7 @@ test('settings-panel export/import/reset regression for ext-beta4 settings and p
   );
   assert.equal(importedLegacyEcoAndFalse.ok, true);
   assert.equal(importedLegacyEcoAndFalse.settings.projectPartitions, 'off');
+  assert.equal(importedLegacyEcoAndFalse.settings.sidePanelVerticalTabs, 'off');
   assert.equal(importedLegacyEcoAndFalse.settings.performanceMode, 'performance');
   assert.equal(importedLegacyEcoAndFalse.settings.ignoreReducedMotion, false);
 
@@ -1197,6 +1213,7 @@ test('settings-panel export/import/reset regression for ext-beta4 settings and p
       settings: {
         telemetryQuotaMode: 'full',
         projectPartitions: 'maybe',
+        sidePanelVerticalTabs: 'maybe',
         performanceMode: 'turbo',
         ignoreReducedMotion: 'yes',
         chatFont: 'comic-sans',
