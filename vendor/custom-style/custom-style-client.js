@@ -300,6 +300,8 @@
 
   function destroy(docOverride) {
     const doc = docOverride || (typeof document !== 'undefined' ? document : null);
+    lastCfg = {};
+    lastCustomCssState = { status: 'missing', css: '', bytes: 0, rawBytes: 0, maxBytes: 256 * 1024, sha256: '', blockedImports: 0, fileName: 'custom.css' };
     if (doc) {
       try { doc.getElementById?.(UI_FONT_STYLE_ID)?.remove?.(); } catch {}
       try { doc.getElementById?.(USER_CSS_STYLE_ID)?.remove?.(); } catch {}
