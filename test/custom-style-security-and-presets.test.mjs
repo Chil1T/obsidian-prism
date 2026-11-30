@@ -425,3 +425,65 @@ test('P1 #4 regression: bare DEFAULT_CUSTOM_CSS_TEMPLATE Example 1 with all drop
   assert.ok(uiBranchCss.includes('--ag-sb-font-display:var(--ag-prism-ui-font-resolved) !important;'));
   customStyleClient.destroy(doc);
 });
+
+test('P1 #5 regression: all 4 CSS presets satisfy hygiene, (0,6,1)/(0,6,2) Light specificity, >= 4.5:1 WCAG AA contrast & accurate SPEC.md @import note', () => {
+  const presetsDir = path.join(ROOT, 'docs', 'custom-css-examples');
+  const specPath = path.join(presetsDir, 'SPEC.md');
+  assertFileHygiene([specPath]);
+  const specText = fs.readFileSync(specPath, 'utf8');
+  assert.ok(specText.includes('Channel 19'), 'SPEC.md must reference Channel 19');
+  assert.equal(/Channel 18|Ch18/i.test(specText), false, 'SPEC.md must not reference stale Channel 18');
+  assert.ok(specText.includes(LIGHT_SELECTOR_061), 'SPEC.md must document (0,6,1) Light selector');
+  assert.ok(
+    /block comment|\/\* \.\.\. \*\//i.test(specText) && !/even inside CSS comments/i.test(specText),
+    'SPEC.md must accurately note block comments do not trigger @import blocking'
+  );
+
+  for (const name of PRESET_FILES) {
+    const fp = path.join(presetsDir, name);
+    assert.equal(fs.existsSync(fp), true, `Preset missing: ${name}`);
+    assertFileHygiene([fp]);
+
+    const buf = fs.readFileSync(fp);
+    const css = buf.toString('utf8');
+    assert.ok(buf.length <= 40960, `${name}: ${buf.length} B exceeds 40 KB cap`);
+    assert.ok(css.split('\n').length <= 800, `${name}: exceeds 800-line cap`);
+    assertCssHygiene(css, name);
+    assertBalancedDelimiters(css, name);
+
+    assert.equal(customCssLoader.sanitizeCustomCssContent(css).blockedImports, 0, `${name}: 0 @import`);
+    assert.equal(/https?:\/\//i.test(css), false, `${name}: 0 http(s)://`);
+    assert.equal(/data:image\//i.test(css), false, `${name}: 0 data:image/`);
+    assert.equal(/\bsteps\s*\(/i.test(css), false, `${name}: 0 steps()`);
+    assert.equal(/content-visibility\s*:\s*auto/i.test(css), false, `${name}: 0 content-visibility: auto`);
+    assert.equal(FORBIDDEN_TERM_RE.test(css), false, `${name}: 0 forbidden terms`);
+
+    // Dual Dark + (0,6,1)/(0,6,2) Light token selectors & 3-tier font vars
+    const darkMarker = 'html:root[data-ag-cs-style][data-ag-cs-style]:not([data-ag-cs-theme="light"])';
+    assert.ok(css.includes(darkMarker), `${name}: missing Dark token selector`);
+    assert.ok(css.includes(`${LIGHT_SELECTOR_061},`) && css.includes(`${LIGHT_SELECTOR_061} > body`), `${name}: missing (0,6,1)/(0,6,2) Light token selectors`);
+    for (const v of ['--ag-prism-ui-font', '--ag-prism-chat-font', '--ag-prism-code-font']) {
+      assert.ok(css.includes(v), `${name}: missing ${v}`);
+    }
+
+    // Real WCAG 2.1 AA (>= 4.5:1) verification on primary/body/secondary/muted color pairs in Dark & Light
+    for (const [mode, marker] of [['Dark', darkMarker], ['Light', LIGHT_SELECTOR_061]]) {
+      const t = extractBlockTokens(css, marker);
+      const pairs = [
+        ['foreground/background', t['--foreground'], t['--background']],
+        ['foreground/card', t['--foreground'], t['--card']],
+        ['foreground/sidebar', t['--foreground'], t['--sidebar']],
+        ['secondary-fg/background', t['--secondary-foreground'], t['--background']],
+        ['secondary-fg/card', t['--secondary-foreground'], t['--card']],
+        ['muted-fg/background', t['--muted-foreground'], t['--background']],
+        ['muted-fg/card', t['--muted-foreground'], t['--card']],
+        ['muted-fg/sidebar', t['--muted-foreground'], t['--sidebar']],
+        ['primary-fg/primary', t['--primary-foreground'], t['--primary']],
+      ];
+      for (const [label, fg, bg] of pairs) {
+        const ratio = wcagContrast(fg, bg);
+        assert.ok(ratio >= 4.5, `${name} [${mode}] ${label} (${fg} on ${bg}) contrast ${ratio.toFixed(2)}:1 < 4.5:1 AA`);
+      }
+    }
+  }
+});
