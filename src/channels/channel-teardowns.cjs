@@ -274,6 +274,9 @@ const SETTINGS_REMOVE_EXPRESSION = `(() => {
     sec?.__agMascotStageApi?.dispose?.();
     sec?.remove?.();
   } catch {}
+  try { (window.__agPrismCustomStyleSettingsUi || globalThis.__agPrismCustomStyleSettingsUi)?.dispose?.(document); } catch {}
+  try { document.getElementById?.('ag-prism-custom-style-ui-css')?.remove?.(); } catch {}
+  try { document.querySelectorAll?.('[data-ag-cs-custom-style-owned="1"]')?.forEach?.((n) => n.remove?.()); } catch {}
   try { (window.__agPrismSettingsExtBeta4 || globalThis.__agPrismSettingsExtBeta4)?.dispose?.(document); } catch {}
   try { document.getElementById?.('ag-prism-settings-ext-beta4-css')?.remove?.(); } catch {}
   try { document.getElementById?.('ag-prism-local-fonts-list')?.remove?.(); } catch {}
@@ -283,6 +286,10 @@ const SETTINGS_REMOVE_EXPRESSION = `(() => {
   try { delete globalThis.__agPrismSettingsExtBeta4; } catch {}
   try { delete window.__agPrismI18nExtBeta4; } catch {}
   try { delete globalThis.__agPrismI18nExtBeta4; } catch {}
+  try { delete window.__agPrismCustomStyleI18n; } catch {}
+  try { delete globalThis.__agPrismCustomStyleI18n; } catch {}
+  try { delete window.__agPrismCustomStyleSettingsUi; } catch {}
+  try { delete globalThis.__agPrismCustomStyleSettingsUi; } catch {}
   try { delete window.__agPrismBrandLogoSvg; } catch {}
   try { delete globalThis.__agPrismBrandLogoSvg; } catch {}
   try { delete window.__agOctopathStageWebGL; } catch {}
@@ -442,6 +449,18 @@ const PROJECT_PARTITIONS_REMOVE_EXPRESSION = `(() => {
   return { ok: true, status: 'off' };
 })()`;
 
+const CUSTOM_STYLE_REMOVE_EXPRESSION = `(() => {
+  try { (window.__agPrismCustomStyle || globalThis.__agPrismCustomStyle)?.destroy?.(document); } catch {}
+  try { document.getElementById?.('ag-prism-ui-font-style')?.remove?.(); } catch {}
+  try { document.getElementById?.('ag-prism-user-custom-css')?.remove?.(); } catch {}
+  try { document.documentElement?.removeAttribute?.('data-ag-cs-ui-font'); } catch {}
+  try { document.documentElement?.removeAttribute?.('data-ag-prism-custom-css'); } catch {}
+  try { delete window.__agPrismCustomStyle; } catch {}
+  try { delete globalThis.__agPrismCustomStyle; } catch {}
+  try { (window.__agPrismCustomStyleSettingsUi || globalThis.__agPrismCustomStyleSettingsUi)?.syncIfPresent?.(document, window); } catch {}
+  return { ok: true, status: 'off' };
+})()`;
+
 const CHANNEL_TEARDOWN_MAP = Object.freeze({
   omni: OMNI_REMOVE_EXPRESSION,
   sidebar: SIDEBAR_REMOVE_EXPRESSION,
@@ -460,6 +479,7 @@ const CHANNEL_TEARDOWN_MAP = Object.freeze({
   workbenchEnhancer: WORKBENCH_ENHANCER_REMOVE_EXPRESSION,
   contextMenu: CONTEXT_MENU_REMOVE_EXPRESSION,
   projectPartitions: PROJECT_PARTITIONS_REMOVE_EXPRESSION,
+  customStyle: CUSTOM_STYLE_REMOVE_EXPRESSION,
 });
 
 module.exports = {
@@ -482,5 +502,6 @@ module.exports = {
   WORKBENCH_ENHANCER_REMOVE_EXPRESSION,
   CONTEXT_MENU_REMOVE_EXPRESSION,
   PROJECT_PARTITIONS_REMOVE_EXPRESSION,
+  CUSTOM_STYLE_REMOVE_EXPRESSION,
   CHANNEL_TEARDOWN_MAP,
 };
