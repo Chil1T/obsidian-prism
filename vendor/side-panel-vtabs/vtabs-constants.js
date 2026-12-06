@@ -5,6 +5,7 @@
   function init(ns) {
     const STORAGE_COLLAPSED_KEY = 'ag-prism:side-panel-vtabs-collapsed';
     const STORAGE_WIDTH_KEY = 'ag-prism:side-panel-vtabs-width';
+    const STORAGE_HOVER_EXPAND_KEY = 'ag-prism:side-panel-vtabs-hover-expand';
     const STYLE_ID = 'ag-prism-side-panel-vtabs-css';
     const NARROW_WIDTH_PX = 420;
     const EXPANDED_WIDTH_PX = 180;
@@ -16,9 +17,19 @@
     const CAUSTIC_DURATION_MS = 920;
     const GLIDE_SAFETY_MS = 420;
     const REDUX_MISS_COOLDOWN_MS = 2500;
+    const HOVER_EXPAND_DELAY_MS = 220;
+    const HOVER_COLLAPSE_DELAY_MS = 220;
+    const CLOSE_REVEAL_COOLDOWN_MS = 350;
     const SVG_NS = 'http://www.w3.org/2000/svg';
     const TOP_INSET_CLUSTER_SEL = '[data-testid="toggle-aux-sidebar"], [data-testid="toggle-maximize-pane"]';
     const TOP_INSET_CSS_VALUE = 'var(--titlebar-row-height, var(--strip-row-height, 40px))';
+    const TOP_INSET_STACKED_CSS_VALUE = '72px';
+    const ATTR_ACTION = 'data-ag-vtabs-action';
+    const ATTR_PINNED = 'data-ag-vtabs-pinned';
+    const ATTR_HOVER_EXPANDED = 'data-ag-vtabs-hover-expanded';
+    const ATTR_CLOSE_WRAP = 'data-ag-vtabs-close-wrap';
+    const ATTR_CLOSE_READY = 'data-ag-vtabs-close-ready';
+    const ATTR_TOP_CLUSTER = 'data-ag-vtabs-top-cluster';
 
     const NO_TR_ATTRS = [
       ['translate', 'no'], ['data-no-translate', 'true'], ['data-ag-localization-skip', 'true'],
@@ -29,22 +40,24 @@
       'data-ag-vtabs-host', 'data-ag-vtabs-body', 'data-ag-vtabs-body-slot',
       'data-ag-vtabs-strip', 'data-ag-vtabs-strip-slot', 'data-ag-vtabs-strip-wrap',
       'data-ag-vtabs-list', 'data-ag-vtabs-wrap', 'data-ag-vtabs-actions',
-      'data-ag-vtabs-tab', 'data-ag-vtabs-close', 'data-ag-vtabs-label',
+      'data-ag-vtabs-tab', 'data-ag-vtabs-close', ATTR_ACTION, ATTR_PINNED,
+      ATTR_CLOSE_WRAP, ATTR_CLOSE_READY, 'data-ag-vtabs-label',
       'data-ag-vtabs-meta', 'data-ag-vtabs-icon', 'data-ag-vtabs-no-icon',
       'data-ag-vtabs-title', 'data-ag-vtabs-flat', 'data-ag-vtabs-collapsed',
-      'data-ag-vtabs-auto-collapsed', 'data-ag-vtabs-dock-yield', 'data-ag-vtabs-hole',
-      'data-ag-vtabs-dragging', 'data-ag-vtabs-cat', 'data-ag-vtabs-tone',
-      'data-ag-vtabs-ord', 'data-ag-vtabs-active', 'data-ag-vtabs-gliding',
-      'data-ag-vtabs-caustic', 'data-ag-vtabs-ready', 'data-ag-vtabs-top-inset',
+      'data-ag-vtabs-auto-collapsed', 'data-ag-vtabs-dock-yield', ATTR_HOVER_EXPANDED,
+      'data-ag-vtabs-hole', 'data-ag-vtabs-dragging', 'data-ag-vtabs-cat',
+      'data-ag-vtabs-tone', 'data-ag-vtabs-ord', 'data-ag-vtabs-active',
+      'data-ag-vtabs-gliding', 'data-ag-vtabs-caustic', 'data-ag-vtabs-ready',
+      'data-ag-vtabs-top-inset', ATTR_TOP_CLUSTER,
     ];
 
     const VTABS_SWEEP_SEL = ALL_MARK_ATTRS.map((a) => `[${a}]`).join(', ');
-    const OWNED_NODE_SEL = '.ag-cs-vtabs-head, .ag-cs-vtabs-toggle, .ag-cs-vtabs-sash, .ag-cs-vtabs-glide-bar, .ag-cs-vtabs-ord';
+    const OWNED_NODE_SEL = '.ag-cs-vtabs-head, .ag-cs-vtabs-toggle, .ag-cs-vtabs-hover-btn, .ag-cs-vtabs-sash, .ag-cs-vtabs-glide-bar, .ag-cs-vtabs-ord';
     const OWNED_CLOSEST_SEL = '[data-ag-owned="1"], .ag-cs-vtabs-head, .ag-cs-vtabs-sash, .ag-cs-vtabs-glide-bar, .ag-cs-vtabs-ord';
 
     const MAIN_MO_ATTRS = [
-      'class', 'hidden', 'style', 'title', 'id', 'aria-label', 'data-testid', 'data-tab-id',
-      'data-active-tab-id', 'data-has-browser-hole', 'data-has-drawer-browser-hole',
+      'class', 'hidden', 'style', 'title', 'id', 'aria-label', 'aria-pressed', 'data-testid', 'data-tab-id',
+      'data-active-tab-id', 'data-pinned', 'data-has-browser-hole', 'data-has-drawer-browser-hole',
       'data-split-overlaid', 'data-split-transition', 'aria-selected', 'data-active', 'data-state',
       'data-ag-cs-side-panel-vertical-tabs', 'data-ag-dock-sheet-yield', 'data-ag-cs-resizing',
       'data-ag-cs-motion', 'data-ag-cs-ignore-rm', 'data-ag-cs-perf-mode', 'data-ag-cs-win-blur',
@@ -58,7 +71,9 @@
     ];
 
     const CLOSE_HINT_RE = /\b(?:close|dismiss|remove|kapat)\b|关闭|關閉|閉じる|닫기|cerrar|fermer|schlie/i;
-    const NON_CLOSE_BTN_RE = /\b(?:pin|unpin|lock|unlock|refresh|reload|split|max|maximize|min|minimize|more|menu|drag|move|stop|detach|open|edit|copy)\b|固定|刷新|更多|最大化|最小化|停止|ピン|更新|고정|새로고침/i;
+    const UNPIN_HINT_RE = /\b(?:unpin|pin[-_]?off|desfija\w*|unstick)\b|取消固定|取消置顶|取消置頂|固定解除|ピン留め解除|ピン解除|고정\s*해제|d[eé]s[eé]pingl\w*|(?:los)?l[oö]s(?:en|t)\b|\bsabitlemeyi\s*kald[iı]r/i;
+    const PIN_HINT_RE = /\b(?:pin|pinned|unpin|pin[-_]?off|(?:des)?fija\w*|(?:an|ab)heft\w*|angeheft\w*)\b|\bsabitle|codicon-pinned|lucide-pin|固定|置顶|置頂|ピン|고정|(?:d[eé]s)?[eé]pingl\w*|(?:los)?l[oö]s(?:en|t)\b/i;
+    const NON_CLOSE_BTN_RE = /\b(?:pin|unpin|pinned|pin[-_]?off|lock|unlock|refresh|reload|split|max|maximize|min|minimize|more|menu|drag|move|stop|detach|open|edit|copy|(?:des)?fija\w*|(?:an|ab)heft\w*|angeheft\w*)\b|\bsabitle|codicon-pinned|lucide-pin|固定|置顶|置頂|刷新|更多|最大化|最小化|停止|ピン|更新|고정|새로고침|(?:d[eé]s)?[eé]pingl\w*|(?:los)?l[oö]s(?:en|t)\b/i;
     const CLOSE_GLYPH_RE = /^[\u00d7xX\u2715\u2716\u2a2f]$/;
     const ACTION_TID_RE = /toolbar|action|maximize|close|toggle/i;
     const LABEL_HINT_RE = /title|label|name|text/i;
@@ -78,15 +93,15 @@
     const CAT_PLUGIN_ICON_RE = /puzzle|plug|\bbot\b|\bcpu\b|blocks|spark/i;
 
     const VTABS_I18N = {
-      'zh-CN': { collapse: '折叠纵向标签栏', expand: '展开纵向标签栏' },
-      'zh-TW': { collapse: '折疊縱向分頁欄', expand: '展開縱向分頁欄' },
-      en: { collapse: 'Collapse vertical tabs', expand: 'Expand vertical tabs' },
-      ja: { collapse: '縦タブバーを折りたたむ', expand: '縦タブバーを展開' },
-      ko: { collapse: '세로 탭 접기', expand: '세로 탭 펼치기' },
-      es: { collapse: 'Contraer pestañas verticales', expand: 'Expandir pestañas verticales' },
-      fr: { collapse: 'Replier les onglets verticaux', expand: 'Déplier les onglets verticaux' },
-      de: { collapse: 'Vertikale Tabs einklappen', expand: 'Vertikale Tabs ausklappen' },
-      tr: { collapse: 'Dikey sekmeleri daralt', expand: 'Dikey sekmeleri genişlet' },
+      'zh-CN': { collapse: '折叠纵向标签栏', expand: '展开纵向标签栏', hoverExpandOn: '关闭悬停自动展开', hoverExpandOff: '开启悬停自动展开' },
+      'zh-TW': { collapse: '折疊縱向分頁欄', expand: '展開縱向分頁欄', hoverExpandOn: '關閉懸停自動展開', hoverExpandOff: '開啟懸停自動展開' },
+      en: { collapse: 'Collapse vertical tabs', expand: 'Expand vertical tabs', hoverExpandOn: 'Disable hover auto-expand', hoverExpandOff: 'Enable hover auto-expand' },
+      ja: { collapse: '縦タブバーを折りたたむ', expand: '縦タブバーを展開', hoverExpandOn: 'ホバー自動展開をオフ', hoverExpandOff: 'ホバー自動展開をオン' },
+      ko: { collapse: '세로 탭 접기', expand: '세로 탭 펼치기', hoverExpandOn: '호버 자동 펼치기 끄기', hoverExpandOff: '호버 자동 펼치기 켜기' },
+      es: { collapse: 'Contraer pestañas verticales', expand: 'Expandir pestañas verticales', hoverExpandOn: 'Desactivar expansión automática al pasar el cursor', hoverExpandOff: 'Activar expansión automática al pasar el cursor' },
+      fr: { collapse: 'Replier les onglets verticaux', expand: 'Déplier les onglets verticaux', hoverExpandOn: 'Désactiver le dépliage automatique au survol', hoverExpandOff: 'Activer le dépliage automatique au survol' },
+      de: { collapse: 'Vertikale Tabs einklappen', expand: 'Vertikale Tabs ausklappen', hoverExpandOn: 'Automatisches Aufklappen bei Mauskontakt deaktivieren', hoverExpandOff: 'Automatisches Aufklappen bei Mauskontakt aktivieren' },
+      tr: { collapse: 'Dikey sekmeleri daralt', expand: 'Dikey sekmeleri genişlet', hoverExpandOn: 'Üzerine gelince otomatik genişletmeyi kapat', hoverExpandOff: 'Üzerine gelince otomatik genişletmeyi aç' },
     };
 
     const safe = (fn) => { try { return fn(); } catch { return undefined; } };
@@ -194,22 +209,31 @@
     }
 
     function resolveToggleLabels(lang, win) {
+      const pack = VTABS_I18N[lang] || VTABS_I18N.en;
+      const res = {
+        collapse: pack.collapse,
+        expand: pack.expand,
+        hoverExpandOn: pack.hoverExpandOn,
+        hoverExpandOff: pack.hoverExpandOff,
+      };
       const extBeta4 = win?.__agPrismI18nExtBeta4 || G.__agPrismI18nExtBeta4;
       if (isFn(extBeta4?.getStrings)) {
         const ext = safe(() => extBeta4.getStrings(lang));
         if (ext && typeof ext.sidePanelVtabsCollapse === 'string' && ext.sidePanelVtabsCollapse && typeof ext.sidePanelVtabsExpand === 'string' && ext.sidePanelVtabsExpand) {
-          return { collapse: ext.sidePanelVtabsCollapse, expand: ext.sidePanelVtabsExpand };
+          res.collapse = ext.sidePanelVtabsCollapse;
+          res.expand = ext.sidePanelVtabsExpand;
+          return res;
         }
       }
       const locales = win?.__agCsLocales || G.__agCsLocales;
       if (isFn(locales?.getUiStrings)) {
         const ui = safe(() => locales.getUiStrings(lang));
         if (ui && typeof ui.sidePanelVtabsCollapse === 'string' && ui.sidePanelVtabsCollapse && typeof ui.sidePanelVtabsExpand === 'string' && ui.sidePanelVtabsExpand) {
-          return { collapse: ui.sidePanelVtabsCollapse, expand: ui.sidePanelVtabsExpand };
+          res.collapse = ui.sidePanelVtabsCollapse;
+          res.expand = ui.sidePanelVtabsExpand;
         }
       }
-      const pack = VTABS_I18N[lang] || VTABS_I18N.en;
-      return { collapse: pack.collapse, expand: pack.expand };
+      return res;
     }
 
     function getOwnDomBus(win) {
@@ -373,7 +397,7 @@
         if (ev && ev.storageArea && ctx.storage && ev.storageArea !== ctx.storage) return;
         const key = ev ? ev.key : null;
         const isClear = key === null || key === undefined;
-        if (!isClear && key !== STORAGE_COLLAPSED_KEY && key !== STORAGE_WIDTH_KEY) return;
+        if (!isClear && key !== STORAGE_COLLAPSED_KEY && key !== STORAGE_WIDTH_KEY && key !== STORAGE_HOVER_EXPAND_KEY) return;
         ctx.handleStorageChange(ev, key, isClear);
       }
 
@@ -423,20 +447,130 @@
       };
     }
 
+    function createVtabsEnvRuntime(ctx) {
+      const { doc, win, explicitCssText, getLangOpt, getConfigOpt } = ctx;
+      let lastCfg = null;
+      let dispatchingHoleResize = false;
+      const resizeSched = { id: null, isRaf: false };
+      const getReqRaf = () => (isFn(win?.requestAnimationFrame) ? (fn) => win.requestAnimationFrame(fn) : isFn(G.requestAnimationFrame) ? (fn) => G.requestAnimationFrame(fn) : null);
+      const getCxlRaf = () => (isFn(win?.cancelAnimationFrame) ? (id) => win.cancelAnimationFrame(id) : isFn(G.cancelAnimationFrame) ? (id) => G.cancelAnimationFrame(id) : null);
+      const setT = (fn, ms) => (isFn(win?.setTimeout) ? win.setTimeout(fn, ms) : setTimeout(fn, ms));
+      const clrT = (id) => (isFn(win?.clearTimeout) ? win.clearTimeout(id) : clearTimeout(id));
+      function cancelScheduled(slot) {
+        if (slot.id === null) return;
+        const id = slot.id, wasRaf = slot.isRaf;
+        slot.id = null; slot.isRaf = false;
+        if (wasRaf) { const cxl = getCxlRaf(); if (cxl) safe(() => cxl(id)); } else safe(() => clrT(id));
+      }
+      const resolveLang = () => (getLangOpt ? normalizeLang(safe(getLangOpt)) : '') || (lastCfg?.language ? normalizeLang(lastCfg.language) : '') || normalizeLang(ga(doc?.documentElement, 'data-ag-cs-lang')) || normalizeLang(doc?.documentElement?.lang) || normalizeLang(win?.navigator?.language || G.navigator?.language) || 'en';
+      function resolveMotionTier() {
+        if (isReducedMotionActive(doc, win)) return 'off';
+        const rawAttr = ga(doc?.documentElement, 'data-ag-cs-motion');
+        if (rawAttr === 'off' || rawAttr === 'subtle' || rawAttr === 'standard' || rawAttr === 'ultra') return rawAttr;
+        const eng = win?.__agMotionEngine || G.__agMotionEngine;
+        const engTier = isFn(eng?.getMotionTier) ? safe(() => eng.getMotionTier()) : '';
+        return (engTier === 'off' || engTier === 'subtle' || engTier === 'standard' || engTier === 'ultra') ? engTier : 'ultra';
+      }
+      function resolveCssText() {
+        if (explicitCssText !== null) return explicitCssText;
+        if (typeof win?.__agPrismSidePanelVtabsCss === 'string' && win.__agPrismSidePanelVtabsCss) return win.__agPrismSidePanelVtabsCss;
+        return typeof G.__agPrismSidePanelVtabsCss === 'string' && G.__agPrismSidePanelVtabsCss ? G.__agPrismSidePanelVtabsCss : '';
+      }
+      function resolveEnabled(cfgArg) {
+        if (cfgArg && typeof cfgArg === 'object') lastCfg = cfgArg;
+        const htmlAttr = ga(doc?.documentElement, 'data-ag-cs-side-panel-vertical-tabs');
+        if (htmlAttr === 'off') return false;
+        const cfg = lastCfg || (getConfigOpt ? safe(getConfigOpt) : null) || null;
+        if (cfg && typeof cfg === 'object' && cfg.sidePanelVerticalTabs !== undefined) return isOnFlag(cfg.sidePanelVerticalTabs);
+        return htmlAttr === 'on';
+      }
+      function dispatchHoleResizeNow() {
+        if (!win || !isFn(win.dispatchEvent)) return;
+        dispatchingHoleResize = true;
+        try { safe(() => { const Ev = win.Event || G.Event; win.dispatchEvent(isFn(Ev) ? new Ev('resize') : { type: 'resize' }); }); }
+        finally { dispatchingHoleResize = false; }
+      }
+      function scheduleHoleResize() {
+        if (ctx.isDestroyed() || !win || !isFn(win.dispatchEvent) || resizeSched.id !== null) return;
+        const fire = () => { resizeSched.id = null; resizeSched.isRaf = false; if (!ctx.isDestroyed()) dispatchHoleResizeNow(); };
+        const req = getReqRaf();
+        if (req) { resizeSched.isRaf = true; resizeSched.id = req(fire); } else { resizeSched.isRaf = false; resizeSched.id = setT(fire, 0); }
+      }
+      return {
+        getReqRaf, setT, clrT, cancelScheduled, resolveLang, resolveMotionTier, resolveCssText, resolveEnabled,
+        dispatchHoleResizeNow, scheduleHoleResize, cancelHoleResize: () => cancelScheduled(resizeSched),
+        isDispatchingHoleResize: () => dispatchingHoleResize, resetCfg: () => { lastCfg = null; },
+      };
+    }
+
+    function createVtabsSingletonFacade(nsObj, createCtlFn) {
+      let singletonCtl = null;
+      const getWinDoc = () => {
+        const win = typeof window !== 'undefined' ? window : G;
+        return { win, doc: win?.document || (typeof document !== 'undefined' ? document : null) };
+      };
+      function resolveSingletonLang() {
+        const { win, doc } = getWinDoc();
+        return normalizeLang(ga(doc?.documentElement, 'data-ag-cs-lang')) || normalizeLang(doc?.documentElement?.lang) || normalizeLang(win?.navigator?.language || G.navigator?.language) || 'en';
+      }
+      function destroy() {
+        if (singletonCtl) { safe(() => singletonCtl.destroy()); singletonCtl = null; }
+        else nsObj.cleanupOrphanDom?.(getWinDoc().doc || G.document || null);
+      }
+      function getState() {
+        if (singletonCtl) return singletonCtl.getState();
+        return {
+          active: false, mounted: false, collapsed: false, userCollapsed: false, autoCollapsed: false,
+          dockYieldAutoCollapsed: false, hoverAutoExpand: false, hoverExpanded: false,
+          narrowWidth: 0, expandedWidth: EXPANDED_WIDTH_PX, effectiveWidth: 0,
+          dragging: false, tabCount: 0, hasBrowserHole: false, lang: resolveSingletonLang(),
+        };
+      }
+      function sync(cfg) {
+        const { win, doc } = getWinDoc();
+        const htmlAttr = ga(doc?.documentElement, 'data-ag-cs-side-panel-vertical-tabs');
+        const effCfg = cfg !== undefined ? cfg : safe(() => (win || G).__agPrism?.getState?.()?.cfg) || null;
+        const hasCfgKey = Boolean(effCfg && typeof effCfg === 'object' && effCfg.sidePanelVerticalTabs !== undefined);
+        const shouldRun = htmlAttr !== 'off' && (hasCfgKey ? isOnFlag(effCfg.sidePanelVerticalTabs) : htmlAttr === 'on');
+        if (!shouldRun) { destroy(); return getState(); }
+        if (!singletonCtl) singletonCtl = createCtlFn({ win, doc });
+        return singletonCtl.sync(effCfg || { sidePanelVerticalTabs: 'on' });
+      }
+      safe(() => G.__agPrismSidePanelVtabs?.destroy?.());
+      if (G.window && G.window !== G) safe(() => G.window.__agPrismSidePanelVtabs?.destroy?.());
+      const api = {
+        STORAGE_COLLAPSED_KEY, STORAGE_WIDTH_KEY, STORAGE_HOVER_EXPAND_KEY, STYLE_ID, NARROW_WIDTH_PX, EXPANDED_WIDTH_PX,
+        COLLAPSED_WIDTH_PX, MIN_EXPANDED_WIDTH_PX, MAX_EXPANDED_WIDTH_PX, SNAP_COLLAPSE_WIDTH_PX,
+        ALL_MARK_ATTRS, VTABS_I18N, normalizeLang, createSidePanelVerticalTabsController: createCtlFn,
+        sync, destroy, getState,
+        setCollapsed: (v) => (singletonCtl ? singletonCtl.setCollapsed(v) : getState()),
+        toggleCollapsed: () => (singletonCtl ? singletonCtl.toggleCollapsed() : getState()),
+        setHoverAutoExpand: (v) => (singletonCtl ? singletonCtl.setHoverAutoExpand(v) : getState()),
+        toggleHoverAutoExpand: () => (singletonCtl ? singletonCtl.toggleHoverAutoExpand() : getState()),
+        setExpandedWidth: (px) => (singletonCtl ? singletonCtl.setExpandedWidth(px) : getState()),
+      };
+      G.__agPrismSidePanelVtabs = api;
+      if (G.window && G.window !== G) G.window.__agPrismSidePanelVtabs = api;
+      return api;
+    }
+
     Object.assign(ns, {
-      G, STORAGE_COLLAPSED_KEY, STORAGE_WIDTH_KEY, STYLE_ID, NARROW_WIDTH_PX, EXPANDED_WIDTH_PX,
+      G, STORAGE_COLLAPSED_KEY, STORAGE_WIDTH_KEY, STORAGE_HOVER_EXPAND_KEY, STYLE_ID, NARROW_WIDTH_PX, EXPANDED_WIDTH_PX,
       COLLAPSED_WIDTH_PX, MIN_EXPANDED_WIDTH_PX, MAX_EXPANDED_WIDTH_PX, SNAP_COLLAPSE_WIDTH_PX,
-      MAX_ANCESTOR_STEPS, CAUSTIC_DURATION_MS, GLIDE_SAFETY_MS, REDUX_MISS_COOLDOWN_MS, SVG_NS,
-      TOP_INSET_CLUSTER_SEL, TOP_INSET_CSS_VALUE, NO_TR_ATTRS, ALL_MARK_ATTRS, VTABS_SWEEP_SEL,
+      MAX_ANCESTOR_STEPS, CAUSTIC_DURATION_MS, GLIDE_SAFETY_MS, REDUX_MISS_COOLDOWN_MS, HOVER_EXPAND_DELAY_MS,
+      HOVER_COLLAPSE_DELAY_MS, CLOSE_REVEAL_COOLDOWN_MS, SVG_NS,
+      TOP_INSET_CLUSTER_SEL, TOP_INSET_CSS_VALUE, TOP_INSET_STACKED_CSS_VALUE,
+      ATTR_ACTION, ATTR_PINNED, ATTR_HOVER_EXPANDED, ATTR_CLOSE_WRAP, ATTR_CLOSE_READY, ATTR_TOP_CLUSTER,
+      NO_TR_ATTRS, ALL_MARK_ATTRS, VTABS_SWEEP_SEL,
       OWNED_NODE_SEL, OWNED_CLOSEST_SEL, MAIN_MO_ATTRS, ROOT_MO_ATTRS, CLOSE_HINT_RE,
-      NON_CLOSE_BTN_RE, CLOSE_GLYPH_RE, ACTION_TID_RE, LABEL_HINT_RE, META_HINT_RE,
+      UNPIN_HINT_RE, PIN_HINT_RE, NON_CLOSE_BTN_RE, CLOSE_GLYPH_RE, ACTION_TID_RE, LABEL_HINT_RE, META_HINT_RE,
       CAT_BTW_RE, CAT_BTW_ICON_RE, CAT_BROWSER_RE, CAT_BROWSER_ICON_RE, CAT_DIFF_RE,
       CAT_DIFF_ICON_RE, CAT_TERM_RE, CAT_TERM_ICON_RE, CAT_DOC_RE, CAT_DOC_ICON_RE,
       CAT_PLUGIN_RE, CAT_PLUGIN_ICON_RE, VTABS_I18N,
       safe, isFn, clampNum, ga, ha, sa, ra, setAttrIfChanged, qs, qa, tagU, isEl, isOnFlag, clsOf,
       getCssVar, setCssVar, removeCssVar, parseStoredWidth, computeMaxExpandedWidth, markOwned,
       removeEl, normalizeLang, isPerfBlurFreezeMode, isReducedMotionActive, resolveToggleLabels,
-      getOwnDomBus, createObserverAndEventManager,
+      getOwnDomBus, createObserverAndEventManager, createVtabsEnvRuntime, createVtabsSingletonFacade,
     });
   }
 

@@ -5,13 +5,35 @@
   function init(ns) {
     const {
       STYLE_ID, NARROW_WIDTH_PX, MAX_ANCESTOR_STEPS, SVG_NS, TOP_INSET_CLUSTER_SEL, ALL_MARK_ATTRS,
-      VTABS_SWEEP_SEL, OWNED_NODE_SEL, OWNED_CLOSEST_SEL, CLOSE_HINT_RE, NON_CLOSE_BTN_RE,
+      VTABS_SWEEP_SEL, OWNED_NODE_SEL, OWNED_CLOSEST_SEL, CLOSE_HINT_RE, UNPIN_HINT_RE, PIN_HINT_RE, NON_CLOSE_BTN_RE,
       CLOSE_GLYPH_RE, ACTION_TID_RE, LABEL_HINT_RE, META_HINT_RE,
       CAT_BTW_RE, CAT_BTW_ICON_RE, CAT_BROWSER_RE, CAT_BROWSER_ICON_RE, CAT_DIFF_RE,
       CAT_DIFF_ICON_RE, CAT_TERM_RE, CAT_TERM_ICON_RE, CAT_DOC_RE, CAT_DOC_ICON_RE,
       CAT_PLUGIN_RE, CAT_PLUGIN_ICON_RE,
       safe, isFn, ga, ha, sa, ra, qs, qa, tagU, isEl, clsOf, removeCssVar, markOwned, removeEl,
     } = ns;
+
+    const PIN_CLASS_RE = /\b(?:pinned|sticky|sticky-normal|sticky-compact|sticky-shrink|is-pinned)\b/i;
+
+    function isExcluded(el, skip) {
+      if (!el || !skip) return false;
+      if (skip instanceof Set) { for (const s of skip) if (s && (el === s || s.contains?.(el))) return true; return false; }
+      if (Array.isArray(skip)) { for (let i = 0; i < skip.length; i++) { const s = skip[i]; if (s && (el === s || s.contains?.(el))) return true; } return false; }
+      return el === skip || Boolean(skip.contains?.(el));
+    }
+
+    function isOrContainsAny(el, skip) {
+      if (!el || !skip) return false;
+      if (skip instanceof Set) { for (const s of skip) if (s && (el === s || el.contains?.(s))) return true; return false; }
+      if (Array.isArray(skip)) { for (let i = 0; i < skip.length; i++) { const s = skip[i]; if (s && (el === s || el.contains?.(s))) return true; } return false; }
+      return el === skip || Boolean(el.contains?.(skip));
+    }
+
+    function getBtnHint(btn) {
+      const base = `${ga(btn, 'aria-label') || ''} ${ga(btn, 'title') || ''} ${ga(btn, 'data-testid') || ''} ${clsOf(btn)}`;
+      const ic = qs(btn, 'svg, img, [data-icon], [class*="pin"], [class*="codicon"]');
+      return ic ? `${base} ${ga(ic, 'aria-label') || ''} ${ga(ic, 'data-icon') || ''} ${ga(ic, 'data-testid') || ''} ${clsOf(ic)}` : base;
+    }
 
     function isElVisible(el) {
       if (!isEl(el) || el.isConnected === false) return false;
@@ -39,20 +61,21 @@
       const cl = el.classList;
       if (
         cl?.contains?.('ag-cs-vtabs-head') || cl?.contains?.('ag-cs-vtabs-toggle') ||
-        cl?.contains?.('ag-cs-vtabs-sash') || cl?.contains?.('ag-cs-vtabs-sash-line') ||
-        cl?.contains?.('ag-cs-vtabs-glide-bar') || cl?.contains?.('ag-cs-vtabs-ord')
+        cl?.contains?.('ag-cs-vtabs-hover-btn') || cl?.contains?.('ag-cs-vtabs-sash') ||
+        cl?.contains?.('ag-cs-vtabs-sash-line') || cl?.contains?.('ag-cs-vtabs-glide-bar') ||
+        cl?.contains?.('ag-cs-vtabs-ord')
       ) return true;
       return Boolean(el.closest?.(OWNED_CLOSEST_SEL));
     }
 
-    function getTabId(tab, closeBtn) {
+    function getTabId(tab, skip) {
       if (!tab) return '';
       const direct = String(ga(tab, 'data-tab-id') || '').trim();
       if (direct) return direct;
       const inner = qa(tab, '[data-tab-id]');
       for (let i = 0; i < inner.length; i++) {
         const n = inner[i];
-        if (isOwnNode(n) || (closeBtn && (n === closeBtn || closeBtn.contains?.(n)))) continue;
+        if (isOwnNode(n) || isExcluded(n, skip)) continue;
         const v = String(ga(n, 'data-tab-id') || '').trim();
         if (v) return v;
       }
@@ -73,18 +96,18 @@
       return null;
     }
 
-    function isTabActive(tab, stripActiveTabId, reduxActiveTabId, tabId, closeBtn) {
+    function isTabActive(tab, stripActiveTabId, reduxActiveTabId, tabId, skip) {
       if (!tab) return false;
       const ownExplicit = checkExplicitTabActiveAttr(tab);
       if (ownExplicit !== null) return ownExplicit;
       const roleTabs = qa(tab, '[role="tab"]');
       for (let i = 0; i < roleTabs.length; i++) {
         const rt = roleTabs[i];
-        if (isOwnNode(rt) || (closeBtn && (rt === closeBtn || closeBtn.contains?.(rt)))) continue;
+        if (isOwnNode(rt) || isExcluded(rt, skip)) continue;
         const childExplicit = checkExplicitTabActiveAttr(rt);
         if (childExplicit !== null) return childExplicit;
       }
-      const effTabId = tabId || getTabId(tab, closeBtn);
+      const effTabId = tabId || getTabId(tab, skip);
       if (effTabId && stripActiveTabId) return effTabId === stripActiveTabId;
       if (effTabId && reduxActiveTabId) return effTabId === reduxActiveTabId;
       const cls = clsOf(tab);
@@ -243,8 +266,8 @@
       }
     }
 
-    function extractTextExcluding(node, skipEl) {
-      if (!node || node === skipEl || isOwnNode(node)) return '';
+    function extractTextExcluding(node, skip) {
+      if (!node || isExcluded(node, skip) || isOwnNode(node)) return '';
       if (node.nodeType === 3) return String(node.nodeValue ?? node.data ?? '');
       if (!isEl(node)) return '';
       const tag = tagU(node);
@@ -254,8 +277,8 @@
         let out = '';
         for (let i = 0; i < cn.length; i++) {
           const child = cn[i];
-          if (!child || child === skipEl || isOwnNode(child)) continue;
-          const part = extractTextExcluding(child, skipEl);
+          if (!child || isExcluded(child, skip) || isOwnNode(child)) continue;
+          const part = extractTextExcluding(child, skip);
           if (!part) continue;
           if (child.nodeType === 3) out += part;
           else { if (out && !/\s$/.test(out) && !/^\s/.test(part)) out += ' '; out += part; }
@@ -270,14 +293,14 @@
       if (!btns.length) return null;
       for (let i = 0; i < btns.length; i++) {
         const b = btns[i];
-        const hint = `${ga(b, 'aria-label') || ''} ${ga(b, 'title') || ''} ${ga(b, 'data-testid') || ''} ${clsOf(b)}`;
+        const hint = getBtnHint(b);
         if (CLOSE_HINT_RE.test(hint)) return b;
         const txt = String(b.textContent || '').trim();
         if (txt && CLOSE_GLYPH_RE.test(txt)) return b;
       }
       const last = btns[btns.length - 1];
-      const lastHint = `${ga(last, 'aria-label') || ''} ${ga(last, 'title') || ''} ${ga(last, 'data-testid') || ''} ${clsOf(last)}`;
-      if (NON_CLOSE_BTN_RE.test(lastHint) || qs(last, '[role="tab"]')) return null;
+      const lastHint = getBtnHint(last);
+      if (NON_CLOSE_BTN_RE.test(lastHint) || PIN_HINT_RE.test(lastHint) || UNPIN_HINT_RE.test(lastHint) || ha(last, 'data-tab-id') || qs(last, '[role="tab"], [data-tab-id]')) return null;
       const lastText = extractTextExcluding(last, null);
       if (lastText.length > 1 && !CLOSE_GLYPH_RE.test(lastText)) return null;
       const wrapsLabel = qa(last, 'span, div, p, label').some((el) => {
@@ -288,69 +311,156 @@
       return last;
     }
 
-    function hasNonCloseIcon(tab, closeBtn) {
+    function detectTabAuxActions(tab, closeBtn) {
+      const auxBtns = [];
+      const actionSet = new Set();
+      const btns = qa(tab, 'button, [role="button"]');
+      const hasTrigger = ga(tab, 'role') === 'tab' || ha(tab, 'data-tab-id') || Boolean(qs(tab, '[role="tab"], [data-tab-id]'));
+
+      for (let i = 0; i < btns.length; i++) {
+        const b = btns[i];
+        if (!b || b === tab || b === closeBtn || isOwnNode(b)) continue;
+        if (ga(b, 'role') === 'tab' || ha(b, 'data-tab-id') || qs(b, '[role="tab"], [data-tab-id]')) continue;
+        const hint = getBtnHint(b);
+        let isAux = UNPIN_HINT_RE.test(hint) || PIN_HINT_RE.test(hint) || NON_CLOSE_BTN_RE.test(hint);
+        if (!isAux && hasTrigger) {
+          const bTxt = extractTextExcluding(b, null);
+          const wrapsLabel = qa(b, 'span, div, p, label').some((el) => extractTextExcluding(el, null).length > 1);
+          if (!wrapsLabel && !CLOSE_GLYPH_RE.test(bTxt) && bTxt.length <= 1 && (qs(b, 'svg, img') || bTxt.length === 1) && extractTextExcluding(tab, b).length > 0) {
+            isAux = true;
+          }
+        }
+        if (isAux) { auxBtns.push(b); actionSet.add(b); }
+      }
+
+      const combined = closeBtn ? [closeBtn, ...auxBtns] : auxBtns;
+      for (let i = 0; i < combined.length; i++) {
+        let cur = combined[i]?.parentElement;
+        while (cur && cur !== tab) {
+          if (isOwnNode(cur) || ga(cur, 'role') === 'tab' || ha(cur, 'data-tab-id') || qs(cur, '[role="tab"], [data-tab-id]')) break;
+          if (extractTextExcluding(cur, combined) !== '') break;
+          const icons = qa(cur, 'svg, img');
+          let outerIcon = false;
+          for (let k = 0; k < icons.length; k++) {
+            if (!isOwnNode(icons[k]) && !isExcluded(icons[k], combined)) { outerIcon = true; break; }
+          }
+          if (outerIcon) break;
+          actionSet.add(cur);
+          cur = cur.parentElement;
+        }
+      }
+      return { auxBtns, actionNodes: Array.from(actionSet) };
+    }
+
+    function detectCloseWrapNodes(tab, closeBtn, pinned) {
+      if (pinned || !tab || !closeBtn) return [];
+      const wraps = [];
+      let cur = closeBtn.parentElement;
+      while (cur && cur !== tab) {
+        if (isOwnNode(cur) || ga(cur, 'role') === 'tab' || ha(cur, 'data-tab-id') || qs(cur, '[role="tab"], [data-tab-id]')) break;
+        wraps.push(cur);
+        cur = cur.parentElement;
+      }
+      return wraps;
+    }
+
+    function hasPinTrueAttr(el) {
+      if (!el) return false;
+      return (
+        ga(el, 'data-pinned') === 'true' || ga(el, 'data-pinned') === '1' ||
+        ga(el, 'data-is-pinned') === 'true' || ga(el, 'data-is-pinned') === '1' ||
+        ga(el, 'data-sticky') === 'true' || ga(el, 'data-sticky') === '1' ||
+        PIN_CLASS_RE.test(clsOf(el))
+      );
+    }
+
+    function detectTabPinned(tab, matchedRedux, closeBtn, auxBtns) {
+      if (matchedRedux && typeof matchedRedux === 'object' && (matchedRedux.pinned === true || matchedRedux.isPinned === true || matchedRedux.sticky === true)) {
+        return true;
+      }
+      if (hasPinTrueAttr(tab)) return true;
+      const triggers = qa(tab, '[role="tab"], [data-tab-id]');
+      for (let i = 0; i < triggers.length; i++) {
+        if (!isOwnNode(triggers[i]) && (hasPinTrueAttr(triggers[i]) || ga(triggers[i], 'aria-pressed') === 'true')) return true;
+      }
+      if (qs(tab, '.codicon-pinned, [data-pinned="true"], [data-is-pinned="true"]')) return true;
+      if (Array.isArray(auxBtns)) {
+        for (let i = 0; i < auxBtns.length; i++) {
+          const b = auxBtns[i];
+          const hint = getBtnHint(b);
+          if (UNPIN_HINT_RE.test(hint) || /\bcodicon-pinned\b/i.test(hint)) return true;
+          if (!PIN_HINT_RE.test(hint)) continue;
+          if (ga(b, 'aria-pressed') === 'true' || ga(b, 'data-pinned') === 'true' || ga(b, 'data-state') === 'on' || ga(b, 'data-state') === 'active' || ga(b, 'data-active') === 'true') return true;
+          if (ga(b, 'aria-pressed') === 'false' || ga(b, 'data-pinned') === 'false' || ga(b, 'data-state') === 'off' || ga(b, 'data-active') === 'false') continue;
+          if (!closeBtn && !b.closest?.('.agy-hover-actions')) return true;
+        }
+      }
+      return false;
+    }
+
+    function hasNonCloseIcon(tab, skip) {
       const icons = qa(tab, 'svg, img');
       for (let i = 0; i < icons.length; i++) {
         const ic = icons[i];
-        if (isOwnNode(ic) || (closeBtn && (ic === closeBtn || closeBtn.contains?.(ic)))) continue;
+        if (isOwnNode(ic) || isExcluded(ic, skip)) continue;
         return true;
       }
       return false;
     }
 
-    function findTabIconTarget(tab, closeBtn) {
+    function findTabIconTarget(tab, skip) {
       const wrapped = qs(tab, '[data-ag-vtabs-icon="1"]');
       if (wrapped && !isOwnNode(wrapped)) return wrapped;
       const icons = qa(tab, 'svg, img');
       for (let i = 0; i < icons.length; i++) {
         const ic = icons[i];
-        if (isOwnNode(ic) || (closeBtn && (ic === closeBtn || closeBtn.contains?.(ic)))) continue;
+        if (isOwnNode(ic) || isExcluded(ic, skip)) continue;
         return ic;
       }
       return null;
     }
 
-    function containsIconOrButton(el, closeBtn) {
+    function containsIconOrButton(el, skip) {
       if (!isEl(el)) return false;
       const tag = tagU(el);
       if (tag === 'SVG' || tag === 'IMG' || tag === 'BUTTON' || ga(el, 'role') === 'button' || ga(el, 'role') === 'tab') return true;
-      if (closeBtn && (el === closeBtn || el.contains?.(closeBtn))) return true;
+      if (isOrContainsAny(el, skip)) return true;
       return Boolean(qs(el, 'svg, img, button, [role="button"], [role="tab"]'));
     }
 
-    function isPureIconWrapper(el, closeBtn) {
-      if (!isEl(el) || el === closeBtn || isOwnNode(el)) return false;
-      if (closeBtn && (closeBtn.contains?.(el) || el.contains?.(closeBtn))) return false;
+    function isPureIconWrapper(el, skip) {
+      if (!isEl(el) || isOwnNode(el) || isExcluded(el, skip)) return false;
+      if (isOrContainsAny(el, skip)) return false;
       const tag = tagU(el);
       const role = ga(el, 'role');
       if (tag === 'SVG' || tag === 'IMG' || tag === 'BUTTON' || role === 'button' || role === 'tab') return false;
       if (qs(el, 'button, [role="button"], [role="tab"]') || !qs(el, 'svg, img')) return false;
-      return extractTextExcluding(el, closeBtn) === '';
+      return extractTextExcluding(el, skip) === '';
     }
 
-    function inspectTabElements(tab, closeBtn) {
+    function inspectTabElements(tab, skip) {
       const labelCandidates = [];
       const iconWrappers = [];
       const walk = (parent, depth) => {
         const kids = parent?.children || [];
         for (let i = 0; i < kids.length; i++) {
           const ch = kids[i];
-          if (!isEl(ch) || ch === closeBtn || isOwnNode(ch) || (closeBtn && closeBtn.contains?.(ch))) continue;
+          if (!isEl(ch) || isOwnNode(ch) || isExcluded(ch, skip)) continue;
           const tag = tagU(ch);
           if (tag === 'SVG' || tag === 'IMG') continue;
-          if (isPureIconWrapper(ch, closeBtn)) { iconWrappers.push(ch); continue; }
+          if (isPureIconWrapper(ch, skip)) { iconWrappers.push(ch); continue; }
           const role = ga(ch, 'role');
           if (tag === 'BUTTON' || role === 'button') {
-            if (role === 'tab') { if (depth < 6) walk(ch, depth + 1); continue; }
-            const btnTxt = extractTextExcluding(ch, closeBtn);
+            if (role === 'tab' || ha(ch, 'data-tab-id')) { if (depth < 6) walk(ch, depth + 1); continue; }
+            const btnTxt = extractTextExcluding(ch, skip);
             if (btnTxt && !CLOSE_GLYPH_RE.test(btnTxt)) {
               if (ch.children?.length > 0 && depth < 6) walk(ch, depth + 1);
               else if (!qs(ch, 'svg, img') && btnTxt.length > 1) labelCandidates.push({ el: ch, score: btnTxt.length * 10 - depth });
             }
             continue;
           }
-          if (containsIconOrButton(ch, closeBtn)) { if (depth < 6) walk(ch, depth + 1); continue; }
-          const txt = extractTextExcluding(ch, closeBtn);
+          if (containsIconOrButton(ch, skip)) { if (depth < 6) walk(ch, depth + 1); continue; }
+          const txt = extractTextExcluding(ch, skip);
           if (!txt) continue;
           const hint = `${clsOf(ch)} ${ga(ch, 'data-testid') || ''}`;
           const score = txt.length * 10 + (LABEL_HINT_RE.test(hint) ? 50 : 0) - (META_HINT_RE.test(hint) ? 80 : 0) - (ga(ch, 'aria-hidden') === 'true' ? 500 : 0) - depth;
@@ -368,12 +478,12 @@
       return { labelEl, metaEls, iconWrappers };
     }
 
-    function collectIconHints(tab, closeBtn) {
+    function collectIconHints(tab, skip) {
       const hints = [];
       const nodes = qa(tab, 'svg, img, [data-host-icon], [data-icon], [data-ag-vtabs-icon="1"]');
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
-        if (isOwnNode(n) || (closeBtn && (n === closeBtn || closeBtn.contains?.(n)))) continue;
+        if (isOwnNode(n) || isExcluded(n, skip)) continue;
         for (const v of [ga(n, 'data-host-icon'), ga(n, 'data-icon'), ga(n, 'aria-label'), clsOf(n)]) {
           if (v) hints.push(v);
         }
@@ -381,10 +491,10 @@
       return hints.join(' ');
     }
 
-    function classifyFromDom(tab, closeBtn, visibleText, tabId) {
-      const effTabId = tabId || getTabId(tab, closeBtn);
+    function classifyFromDom(tab, skip, visibleText, tabId) {
+      const effTabId = tabId || getTabId(tab, skip);
       const combined = `${ga(tab, 'data-testid') || ''} ${ga(tab, 'aria-label') || ''} ${effTabId} ${ga(tab, 'id') || ''} ${visibleText || ''}`.trim();
-      const iconHints = collectIconHints(tab, closeBtn);
+      const iconHints = collectIconHints(tab, skip);
       if (CAT_BTW_RE.test(combined) || CAT_BTW_ICON_RE.test(iconHints)) return 'btw';
       if (CAT_BROWSER_RE.test(combined) || CAT_BROWSER_ICON_RE.test(iconHints)) return 'browser';
       if (CAT_DIFF_RE.test(combined) || CAT_DIFF_ICON_RE.test(iconHints)) return 'diff';
@@ -405,18 +515,41 @@
       );
     }
 
-    // @host-compat: RC-3 detect opaque z-50 top-right host cluster inside .agy-inset-shell
-    function hasHostTopRightCluster(host, doc) {
-      if (!host) return false;
+    // @host-compat: RC-3 resolve z-50 top-right host cluster inside .agy-inset-shell
+    function resolveHostTopRightCluster(host, doc) {
+      const empty = { present: false, el: null, count: 0 };
+      if (!host) return empty;
       const shell = host.classList?.contains?.('agy-inset-shell') ? host : host.closest?.('.agy-inset-shell') || null;
-      if (!shell) return false;
-      const btns = qa(shell, TOP_INSET_CLUSTER_SEL);
-      for (let i = 0; i < btns.length; i++) {
-        const btn = btns[i];
-        if (isOwnNode(btn) || !isTreeVisible(btn, doc) || btn.closest?.('[data-side-panel-body]')) continue;
-        return true;
+      if (!shell) return empty;
+      const raw = qa(shell, TOP_INSET_CLUSTER_SEL);
+      const btns = [];
+      for (let i = 0; i < raw.length; i++) {
+        const b = raw[i];
+        if (isOwnNode(b) || !isTreeVisible(b, doc) || b.closest?.('[data-side-panel-body]')) continue;
+        btns.push(b);
       }
-      return false;
+      if (!btns.length) return empty;
+      let common = btns[0].parentElement || null;
+      if (btns.length > 1) {
+        while (common && common !== shell) {
+          let all = true;
+          for (let i = 1; i < btns.length; i++) if (!common.contains?.(btns[i])) { all = false; break; }
+          if (all) break;
+          common = common.parentElement;
+        }
+      }
+      let clusterEl = null;
+      let cur = common;
+      while (cur && cur !== shell) {
+        if (cur === host || cur.contains?.(host) || host.contains?.(cur) || qs(cur, '[data-side-panel-strip], [data-side-panel-body]')) break;
+        clusterEl = cur;
+        cur = cur.parentElement;
+      }
+      return { present: true, el: clusterEl, count: btns.length };
+    }
+
+    function hasHostTopRightCluster(host, doc) {
+      return resolveHostTopRightCluster(host, doc).present;
     }
 
     function readElementBoxWidth(el) {
@@ -496,9 +629,10 @@
     function stripNodeVtabsAttrs(el, styleMutSet) {
       if (!el) return;
       if (ga(el, 'data-ag-vtabs-title') === '1') { ra(el, 'title'); ra(el, 'data-ag-vtabs-title'); }
-      if (ha(el, 'data-ag-vtabs-host') || ha(el, 'data-ag-vtabs-strip') || ha(el, 'data-ag-vtabs-top-inset')) {
+      if (ha(el, 'data-ag-vtabs-host') || ha(el, 'data-ag-vtabs-strip') || ha(el, 'data-ag-vtabs-top-inset') || ha(el, 'data-ag-vtabs-top-cluster')) {
         if (removeCssVar(el, '--ag-vtabs-w') && styleMutSet) styleMutSet.add(el);
         if (removeCssVar(el, '--ag-vtabs-top-inset') && styleMutSet) styleMutSet.add(el);
+        if (removeCssVar(el, '--ag-vtabs-hover-w') && styleMutSet) styleMutSet.add(el);
       }
       for (let i = 0; i < ALL_MARK_ATTRS.length; i++) if (ha(el, ALL_MARK_ATTRS[i])) ra(el, ALL_MARK_ATTRS[i]);
     }
@@ -508,6 +642,36 @@
       removeEl(doc.getElementById?.(STYLE_ID) || qs(doc, '#' + STYLE_ID));
       qa(doc, OWNED_NODE_SEL).forEach(removeEl);
       qa(doc, VTABS_SWEEP_SEL).forEach((el) => stripNodeVtabsAttrs(el, null));
+    }
+
+    function createStyleManager(ctx) {
+      let styleEl = null;
+      function ensureStyleInjected() {
+        const doc = ctx.doc;
+        if (!doc) return;
+        const css = ctx.resolveCssText();
+        const target = doc.head || doc.documentElement || doc.body;
+        if (!target) return;
+        let el = styleEl && styleEl.isConnected !== false ? styleEl : doc.getElementById?.(STYLE_ID) || qs(doc, '#' + STYLE_ID);
+        if (!el) {
+          el = doc.createElement('style');
+          el.id = STYLE_ID;
+          markOwned(el, false);
+          el.textContent = css;
+          target.appendChild(el);
+        } else {
+          markOwned(el, false);
+          if (css && el.textContent !== css) el.textContent = css;
+          if (el.isConnected === false) target.appendChild(el);
+        }
+        styleEl = el;
+      }
+      function removeStyleTag() {
+        if (styleEl) { removeEl(styleEl); styleEl = null; }
+        const orphan = ctx.doc?.getElementById?.(STYLE_ID) || qs(ctx.doc, '#' + STYLE_ID);
+        if (orphan) removeEl(orphan);
+      }
+      return { ensureStyleInjected, removeStyleTag, hasStyleEl: () => Boolean(styleEl) };
     }
 
     function buildToggleIcon(doc, collapsed) {
@@ -530,6 +694,28 @@
       const arrow = mkSvg('polyline', { points: collapsed ? '7.2 6.2 5.2 8 7.2 9.8' : '5.2 6.2 7.2 8 5.2 9.8' });
       svg.appendChild(arrow);
       return { svg, arrow };
+    }
+
+    function buildHoverExpandIcon(doc) {
+      if (!doc || !isFn(doc.createElementNS)) {
+        const sp = doc.createElement('span');
+        sa(sp, 'aria-hidden', 'true');
+        return sp;
+      }
+      const mkSvg = (tag, attrs) => {
+        const n = doc.createElementNS(SVG_NS, tag);
+        for (const [k, v] of Object.entries(attrs)) sa(n, k, v);
+        return n;
+      };
+      const svg = mkSvg('svg', {
+        width: '14', height: '14', viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+        'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
+      });
+      svg.appendChild(mkSvg('rect', { x: '2', y: '2.5', width: '12', height: '11', rx: '2' }));
+      svg.appendChild(mkSvg('line', { x1: '10.5', y1: '2.5', x2: '10.5', y2: '13.5' }));
+      svg.appendChild(mkSvg('polyline', { points: '6.5 6 4.5 8 6.5 10' }));
+      svg.appendChild(mkSvg('line', { x1: '4.8', y1: '8', x2: '8.5', y2: '8' }));
+      return svg;
     }
 
     function nodeHasSpecialSurface(node) {
@@ -582,12 +768,12 @@
     Object.assign(ns, {
       isElVisible, isTreeVisible, isOwnNode, getTabId, checkExplicitTabActiveAttr, isTabActive,
       isMobileOrDrawerActive, isForbiddenHost, resolveBranchSlot, findNativeTabs, discoverSidePanel,
-      findTabListContainer, isActionSibling, stampStripTopology, extractTextExcluding,
-      detectCloseButton, hasNonCloseIcon, findTabIconTarget, containsIconOrButton,
+      findTabListContainer, isActionSibling, stampStripTopology, isExcluded, extractTextExcluding,
+      detectCloseButton, detectTabAuxActions, detectCloseWrapNodes, detectTabPinned, hasNonCloseIcon, findTabIconTarget, containsIconOrButton,
       isPureIconWrapper, inspectTabElements, collectIconHints, classifyFromDom, detectBrowserHole,
-      hasHostTopRightCluster, readElementBoxWidth, findClipTarget, detectDockSheetYieldSqueeze,
-      readResizeEntryWidth, upsertOrdChip, removeOrdChips, stripNodeVtabsAttrs, cleanupOrphanDom,
-      buildToggleIcon, nodeHasSpecialSurface, isRelevantMutation,
+      resolveHostTopRightCluster, hasHostTopRightCluster, readElementBoxWidth, findClipTarget, detectDockSheetYieldSqueeze,
+      readResizeEntryWidth, upsertOrdChip, removeOrdChips, stripNodeVtabsAttrs, cleanupOrphanDom, createStyleManager,
+      buildToggleIcon, buildHoverExpandIcon, nodeHasSpecialSurface, isRelevantMutation,
     });
   }
 

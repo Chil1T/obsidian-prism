@@ -4,18 +4,22 @@
 
   function init(ns) {
     const {
-      NARROW_WIDTH_PX, EXPANDED_WIDTH_PX, MIN_EXPANDED_WIDTH_PX, SNAP_COLLAPSE_WIDTH_PX,
+      NARROW_WIDTH_PX, EXPANDED_WIDTH_PX, MIN_EXPANDED_WIDTH_PX, MAX_EXPANDED_WIDTH_PX, SNAP_COLLAPSE_WIDTH_PX,
+      HOVER_EXPAND_DELAY_MS, HOVER_COLLAPSE_DELAY_MS, CLOSE_REVEAL_COOLDOWN_MS,
+      ATTR_PINNED, ATTR_HOVER_EXPANDED, ATTR_CLOSE_READY,
       safe, isFn, clampNum, ha, sa, ra, setAttrIfChanged, qs, qa,
       computeMaxExpandedWidth, markOwned, removeEl, resolveToggleLabels, getOwnDomBus,
-      buildToggleIcon, detectBrowserHole, readElementBoxWidth, findClipTarget,
+      buildToggleIcon, buildHoverExpandIcon, detectBrowserHole, readElementBoxWidth, findClipTarget,
       detectDockSheetYieldSqueeze, readResizeEntryWidth,
     } = ns;
 
     function createSashAndToggleManager(ctx) {
       let toggleHeadEl = null;
       let toggleBtnEl = null;
+      let hoverBtnEl = null;
       let toggleArrowEl = null;
       let toggleClickUnsub = null;
+      let hoverClickUnsub = null;
       let sashEl = null;
       let sashUnsubs = [];
       let dragging = false;
@@ -28,7 +32,7 @@
         setAttrIfChanged(sashEl, 'aria-valuenow', String(effW));
       }
 
-      function syncToggleChrome(effectiveCollapsed, autoCollapsed) {
+      function syncToggleChrome(effectiveCollapsed, autoCollapsed, hoverAutoExpand) {
         if (!toggleBtnEl) return;
         const labels = resolveToggleLabels(ctx.resolveLang(), ctx.win);
         const label = effectiveCollapsed ? labels.expand : labels.collapse;
@@ -39,6 +43,13 @@
         else if (ha(toggleBtnEl, 'aria-disabled')) ra(toggleBtnEl, 'aria-disabled');
         if (toggleArrowEl) {
           setAttrIfChanged(toggleArrowEl, 'points', effectiveCollapsed ? '7.2 6.2 5.2 8 7.2 9.8' : '5.2 6.2 7.2 8 5.2 9.8');
+        }
+        if (hoverBtnEl) {
+          const on = Boolean(hoverAutoExpand);
+          const hLabel = on ? labels.hoverExpandOn : labels.hoverExpandOff;
+          setAttrIfChanged(hoverBtnEl, 'aria-pressed', on ? 'true' : 'false');
+          setAttrIfChanged(hoverBtnEl, 'aria-label', hLabel);
+          setAttrIfChanged(hoverBtnEl, 'title', hLabel);
         }
       }
 
@@ -243,24 +254,41 @@
 
       function unmountToggle() {
         if (toggleClickUnsub) { safe(toggleClickUnsub); toggleClickUnsub = null; }
+        if (hoverClickUnsub) { safe(hoverClickUnsub); hoverClickUnsub = null; }
         if (toggleHeadEl) { removeEl(toggleHeadEl); toggleHeadEl = null; }
         toggleBtnEl = null;
+        hoverBtnEl = null;
         toggleArrowEl = null;
       }
 
       function onToggleClick(ev) {
         ev?.preventDefault?.();
         ev?.stopPropagation?.();
+        ctx.onBeforeManualToggle?.();
         ctx.toggleCollapsed();
+      }
+
+      function onHoverBtnClick(ev) {
+        ev?.preventDefault?.();
+        ev?.stopPropagation?.();
+        ctx.toggleHoverAutoExpand?.();
       }
 
       function ensureToggleMounted(strip, effectiveCollapsed) {
         const doc = ctx.doc;
         if (!doc || !strip) return;
         qa(doc, '.ag-cs-vtabs-head').forEach((n) => { if (n !== toggleHeadEl) removeEl(n); });
-        if (!toggleHeadEl || !toggleBtnEl) {
+        if (!toggleHeadEl || !toggleBtnEl || !hoverBtnEl) {
+          unmountToggle();
           const head = markOwned(doc.createElement('div'), false);
           head.className = 'ag-cs-vtabs-head';
+          const hBtn = markOwned(doc.createElement('button'), true);
+          hBtn.type = 'button';
+          hBtn.className = 'ag-cs-vtabs-hover-btn';
+          hBtn.appendChild(buildHoverExpandIcon(doc));
+          hBtn.addEventListener?.('click', onHoverBtnClick);
+          hoverClickUnsub = () => hBtn.removeEventListener?.('click', onHoverBtnClick);
+          head.appendChild(hBtn);
           const btn = markOwned(doc.createElement('button'), true);
           btn.type = 'button';
           btn.className = 'ag-cs-vtabs-toggle';
@@ -270,6 +298,7 @@
           btn.addEventListener?.('click', onToggleClick);
           toggleClickUnsub = () => btn.removeEventListener?.('click', onToggleClick);
           toggleHeadEl = head;
+          hoverBtnEl = hBtn;
           toggleBtnEl = btn;
           toggleArrowEl = icon.arrow;
         }
@@ -496,7 +525,206 @@
       };
     }
 
-    Object.assign(ns, { createSashAndToggleManager, createDualTargetResizeManager });
+    function createCollapsedUxManager(ctx) {
+      let hostEl = null, stripEl = null, stripUnsubs = [], docUnsubs = [], winBlurUnsub = null;
+      let hoverExpanded = false, pointerInside = false, suppressUntilLeave = false;
+      let expandTimer = null, collapseTimer = null, closeReadyTimer = null;
+      let dragHold = false, ctxHold = false, keyHold = false, keyNavAt = 0;
+      let actEl = null, actId = '', actCanClose = false, closeReady = false;
+
+      const clrExpT = () => { if (expandTimer !== null) { safe(() => ctx.clrT(expandTimer)); expandTimer = null; } };
+      const clrColT = () => { if (collapseTimer !== null) { safe(() => ctx.clrT(collapseTimer)); collapseTimer = null; } };
+      const clrCloseReadyT = () => { if (closeReadyTimer !== null) { safe(() => ctx.clrT(closeReadyTimer)); closeReadyTimer = null; } };
+      const canHover = () => Boolean(ctx.isActive() && !ctx.isDestroyed() && ctx.isEffectiveCollapsed() && !ctx.isSashDragging() && ctx.isHoverAutoExpandEnabled());
+      const canHold = () => Boolean(dragHold || ctxHold || keyHold || pointerInside || ctx.isSashDragging());
+
+      function computeHoverWidth(panelWidthArg) {
+        const savedW = ctx.getUserExpandedWidth();
+        const panelW = panelWidthArg || ctx.getNarrowWidth() || ctx.measureHostWidth() || 0;
+        if (ctx.isAutoCollapsed()) {
+          const maxNarrow = panelW > 0 ? Math.min(MAX_EXPANDED_WIDTH_PX, Math.max(140, Math.floor(panelW * 0.5))) : 140;
+          return Math.round(clampNum(savedW, Math.min(140, maxNarrow), maxNarrow));
+        }
+        return Math.round(clampNum(savedW, MIN_EXPANDED_WIDTH_PX, computeMaxExpandedWidth(panelW)));
+      }
+
+      function applyHoverDom(next, fromTeardown) {
+        const els = [hostEl || ctx.getBoundHost(), stripEl || ctx.getBoundStrip(), ctx.getTopClusterEl?.()];
+        const hw = next ? `${computeHoverWidth()}px` : '';
+        ctx.runInternalMut(() => {
+          for (const el of els) {
+            if (!el) continue;
+            if (next) {
+              setAttrIfChanged(el, ATTR_HOVER_EXPANDED, '1');
+              ctx.recordPrevMark(el, ATTR_HOVER_EXPANDED);
+              ctx.writeCssVarTracked(el, '--ag-vtabs-hover-w', hw);
+            } else {
+              if (ha(el, ATTR_HOVER_EXPANDED)) ra(el, ATTR_HOVER_EXPANDED);
+              ctx.deletePrevMark(el, ATTR_HOVER_EXPANDED);
+              ctx.clearCssVarTracked(el, '--ag-vtabs-hover-w');
+            }
+          }
+        });
+        if (!fromTeardown) ctx.onHoverStateChanged(next);
+      }
+
+      function setHoverExpanded(next, fromTeardown) {
+        const flag = Boolean(next);
+        if (flag === hoverExpanded) { if (flag) applyHoverDom(true, true); return; }
+        hoverExpanded = flag;
+        applyHoverDom(flag, Boolean(fromTeardown));
+      }
+
+      function clearHoverExpand(fromTeardown) {
+        clrExpT(); clrColT();
+        dragHold = ctxHold = keyHold = false;
+        if (hoverExpanded) setHoverExpanded(false, fromTeardown);
+      }
+
+      function scheduleExpand() {
+        clrColT();
+        if (hoverExpanded || expandTimer !== null || suppressUntilLeave || !canHover()) return;
+        expandTimer = ctx.setT(() => {
+          expandTimer = null;
+          if (!suppressUntilLeave && canHover() && (pointerInside || dragHold || ctxHold || keyHold)) setHoverExpanded(true, false);
+        }, HOVER_EXPAND_DELAY_MS);
+      }
+
+      function scheduleCollapse() {
+        clrExpT();
+        if (!hoverExpanded || collapseTimer !== null || canHold()) return;
+        collapseTimer = ctx.setT(() => {
+          collapseTimer = null;
+          if (hoverExpanded && !canHold()) setHoverExpanded(false, false);
+        }, HOVER_COLLAPSE_DELAY_MS);
+      }
+
+      function onEnter() { pointerInside = true; scheduleExpand(); }
+      function onLeave(ev) {
+        if (ev?.relatedTarget && stripEl?.contains?.(ev.relatedTarget)) return;
+        pointerInside = false;
+        suppressUntilLeave = false;
+        scheduleCollapse();
+      }
+      function onKeyCommon(ev) {
+        const k = ev?.key;
+        if (k === 'Tab' || (typeof k === 'string' && k.startsWith('Arrow'))) keyNavAt = Date.now();
+        if (k === 'Escape' && ctxHold) { ctxHold = false; scheduleCollapse(); }
+      }
+      const holdStart = (isDrag) => { if (canHover()) { if (isDrag) dragHold = true; else ctxHold = true; clrColT(); } };
+      const dragEnd = () => { if (dragHold) { dragHold = false; scheduleCollapse(); } };
+      const onFocusIn = () => { if ((Date.now() - keyNavAt) < 400 && !suppressUntilLeave && canHover()) { keyHold = true; scheduleExpand(); } };
+      const onFocusOut = (ev) => { if ((!ev?.relatedTarget || !stripEl?.contains?.(ev.relatedTarget)) && keyHold) { keyHold = false; scheduleCollapse(); } };
+      const onWinBlur = () => { pointerInside = false; suppressUntilLeave = false; clearHoverExpand(false); };
+
+      function detach() {
+        clearHoverExpand(true);
+        clrCloseReadyT();
+        pointerInside = false; suppressUntilLeave = false;
+        for (const u of stripUnsubs) safe(u);
+        for (const u of docUnsubs) safe(u);
+        if (winBlurUnsub) { safe(winBlurUnsub); winBlurUnsub = null; }
+        stripUnsubs = []; docUnsubs = []; hostEl = null; stripEl = null;
+      }
+
+      function attach(host, strip) {
+        if (!host || !strip) { detach(); return; }
+        if (hostEl === host && stripEl === strip && stripUnsubs.length > 0) return;
+        detach();
+        hostEl = host; stripEl = strip;
+        const bind = (el, ev, fn, cap, list) => {
+          if (!el || !isFn(el.addEventListener)) return;
+          safe(() => el.addEventListener(ev, fn, cap));
+          list.push(() => safe(() => el.removeEventListener?.(ev, fn, cap)));
+        };
+        for (const [ev, fn, cap] of [
+          ['pointerenter', onEnter], ['mouseenter', onEnter], ['pointerleave', onLeave], ['mouseleave', onLeave],
+          ['pointerdown', () => { if (ctxHold) { ctxHold = false; scheduleCollapse(); } }, true],
+          ['keydown', onKeyCommon], ['focusin', onFocusIn], ['focusout', onFocusOut],
+          ['dragstart', () => holdStart(true)], ['dragend', dragEnd], ['drop', dragEnd], ['contextmenu', () => holdStart(false)],
+        ]) bind(strip, ev, fn, Boolean(cap), stripUnsubs);
+        if (ctx.doc) {
+          bind(ctx.doc, 'keydown', onKeyCommon, true, docUnsubs);
+          bind(ctx.doc, 'pointerdown', (ev) => { if (ctxHold && (!ev?.target || !stripEl?.contains?.(ev.target))) { ctxHold = false; scheduleCollapse(); } }, true, docUnsubs);
+        }
+        if (ctx.win && isFn(ctx.win.addEventListener)) {
+          safe(() => ctx.win.addEventListener('blur', onWinBlur));
+          winBlurUnsub = () => safe(() => ctx.win.removeEventListener?.('blur', onWinBlur));
+        }
+      }
+
+      function onBeforeManualToggle() {
+        if (hoverExpanded) {
+          if (!ctx.isAutoCollapsed()) clearHoverExpand(true);
+          return;
+        }
+        if (!ctx.isEffectiveCollapsed() && pointerInside) suppressUntilLeave = true;
+      }
+
+      function onAutoExpandSettingChanged(enabledNow) {
+        if (!enabledNow) clearHoverExpand(false);
+        else if (pointerInside && canHover()) scheduleExpand();
+      }
+
+      function onActiveTabChanged(tabEl, tabId, isInit, canClose = true) {
+        if (!tabEl) {
+          clrCloseReadyT(); actEl = null; actId = ''; actCanClose = false; closeReady = false;
+          return;
+        }
+        const normId = String(tabId || '');
+        const eligible = Boolean(canClose && !ha(tabEl, ATTR_PINNED));
+        const prev = actEl;
+        const prevCanClose = actCanClose;
+        const changed = Boolean(tabEl !== actEl || (normId && normId !== actId) || eligible !== prevCanClose);
+        if (!eligible) {
+          clrCloseReadyT(); actEl = tabEl; actId = normId; actCanClose = false; closeReady = false;
+          ctx.runInternalMut(() => {
+            for (const el of [prev, tabEl]) {
+              if (el && ha(el, ATTR_CLOSE_READY)) { ra(el, ATTR_CLOSE_READY); ctx.deletePrevMark(el, ATTR_CLOSE_READY); }
+            }
+          });
+          return;
+        }
+        if (isInit) {
+          clrCloseReadyT(); actEl = tabEl; actId = normId; actCanClose = true; closeReady = true;
+          return;
+        }
+        if (!changed) return;
+        clrCloseReadyT();
+        actEl = tabEl; actId = normId; actCanClose = true; closeReady = false;
+        ctx.runInternalMut(() => {
+          for (const el of [prev, tabEl]) {
+            if (el && ha(el, ATTR_CLOSE_READY)) { ra(el, ATTR_CLOSE_READY); ctx.deletePrevMark(el, ATTR_CLOSE_READY); }
+          }
+        });
+        closeReadyTimer = ctx.setT(() => {
+          closeReadyTimer = null;
+          if (
+            ctx.isDestroyed() || !ctx.isActive() || actEl !== tabEl || !actCanClose ||
+            tabEl.isConnected === false || ha(tabEl, ATTR_PINNED) || !qs(tabEl, '[data-ag-vtabs-close="1"]')
+          ) return;
+          closeReady = true;
+          ctx.runInternalMut(() => { setAttrIfChanged(tabEl, ATTR_CLOSE_READY, '1'); ctx.recordPrevMark(tabEl, ATTR_CLOSE_READY); });
+        }, CLOSE_REVEAL_COOLDOWN_MS);
+      }
+
+      function syncState() {
+        if (!canHover()) clearHoverExpand(true);
+        else if (hoverExpanded) applyHoverDom(true, true);
+      }
+
+      return {
+        attach, detach, syncState, onBeforeManualToggle, onAutoExpandSettingChanged, onActiveTabChanged,
+        computeHoverWidth,
+        clearHoverExpand: (fromTd) => clearHoverExpand(Boolean(fromTd)),
+        isHoverExpanded: () => hoverExpanded,
+        isTabCloseReady: (tab) => Boolean(closeReady && actCanClose && tab && tab === actEl),
+        getHoverWidthCss: () => `${computeHoverWidth()}px`,
+        destroy: () => { detach(); actEl = null; actId = ''; actCanClose = false; closeReady = false; },
+      };
+    }
+
+    Object.assign(ns, { createSashAndToggleManager, createDualTargetResizeManager, createCollapsedUxManager });
   }
 
   if (typeof __vtabsInit === 'function') __vtabsInit(init);

@@ -4,27 +4,26 @@
 
   function initController(ns) {
     const {
-      STORAGE_COLLAPSED_KEY, STORAGE_WIDTH_KEY, STYLE_ID, NARROW_WIDTH_PX, EXPANDED_WIDTH_PX,
-      COLLAPSED_WIDTH_PX, MIN_EXPANDED_WIDTH_PX, MAX_EXPANDED_WIDTH_PX, SNAP_COLLAPSE_WIDTH_PX,
-      TOP_INSET_CSS_VALUE, ALL_MARK_ATTRS, VTABS_SWEEP_SEL, OWNED_NODE_SEL, VTABS_I18N,
-      safe, isFn, clampNum, ga, ha, sa, ra, setAttrIfChanged, qs, qa, isOnFlag,
-      setCssVar, removeCssVar, parseStoredWidth, computeMaxExpandedWidth, markOwned, removeEl,
-      normalizeLang, isPerfBlurFreezeMode, isReducedMotionActive, createObserverAndEventManager,
+      STORAGE_COLLAPSED_KEY, STORAGE_WIDTH_KEY, STORAGE_HOVER_EXPAND_KEY, NARROW_WIDTH_PX,
+      COLLAPSED_WIDTH_PX, MIN_EXPANDED_WIDTH_PX, MAX_EXPANDED_WIDTH_PX,
+      TOP_INSET_CSS_VALUE, TOP_INSET_STACKED_CSS_VALUE, ATTR_ACTION, ATTR_PINNED, ATTR_HOVER_EXPANDED,
+      ATTR_CLOSE_WRAP, ATTR_CLOSE_READY, ATTR_TOP_CLUSTER, VTABS_SWEEP_SEL, OWNED_NODE_SEL,
+      safe, isFn, clampNum, ga, ha, sa, ra, setAttrIfChanged, qa,
+      setCssVar, removeCssVar, parseStoredWidth, computeMaxExpandedWidth, removeEl,
+      isPerfBlurFreezeMode, createObserverAndEventManager, createVtabsEnvRuntime, createVtabsSingletonFacade,
       getTabId, isTabActive, discoverSidePanel, findTabListContainer, stampStripTopology,
-      extractTextExcluding, detectCloseButton, hasNonCloseIcon, inspectTabElements,
-      classifyFromDom, detectBrowserHole, detectDockSheetYieldSqueeze, hasHostTopRightCluster,
-      upsertOrdChip, removeOrdChips, stripNodeVtabsAttrs, cleanupOrphanDom, isRelevantMutation,
-      resolveReadOnlyReduxContext, matchReduxTab, classifyFromReduxTab,
+      extractTextExcluding, detectCloseButton, detectTabAuxActions, detectCloseWrapNodes, detectTabPinned,
+      hasNonCloseIcon, inspectTabElements, classifyFromDom, detectBrowserHole, detectDockSheetYieldSqueeze,
+      resolveHostTopRightCluster, upsertOrdChip, removeOrdChips, stripNodeVtabsAttrs, createStyleManager,
+      isRelevantMutation, resolveReadOnlyReduxContext, matchReduxTab, classifyFromReduxTab,
       extractSideQuestionCascadeId, createHostSubscriptionManager,
-      createSashAndToggleManager, createDualTargetResizeManager, createVtabsMotionManager,
+      createSashAndToggleManager, createDualTargetResizeManager, createCollapsedUxManager, createVtabsMotionManager,
     } = ns;
 
     function createSidePanelVerticalTabsController(opts = {}) {
       const win = opts.win || (typeof window !== 'undefined' ? window : G);
       const doc = opts.doc || win?.document || (typeof document !== 'undefined' ? document : null);
       const storage = opts.storage !== undefined ? opts.storage : safe(() => win?.localStorage) || safe(() => G.localStorage) || null;
-      const getLangOpt = isFn(opts.getLang) ? opts.getLang : null;
-      const getConfigOpt = isFn(opts.getConfig) ? opts.getConfig : null;
       const explicitCssText = typeof opts.cssText === 'string' ? opts.cssText : null;
 
       const readStoredCollapsed = () => safe(() => storage?.getItem?.(STORAGE_COLLAPSED_KEY)) === '1';
@@ -33,34 +32,28 @@
       const writeStoredWidth = (px) => {
         safe(() => storage?.setItem?.(STORAGE_WIDTH_KEY, String(Math.round(clampNum(px, MIN_EXPANDED_WIDTH_PX, MAX_EXPANDED_WIDTH_PX)))));
       };
+      const readStoredHoverExpand = () => safe(() => storage?.getItem?.(STORAGE_HOVER_EXPAND_KEY)) === '1';
+      const writeStoredHoverExpand = (val) => { safe(() => storage?.setItem?.(STORAGE_HOVER_EXPAND_KEY, val ? '1' : '0')); };
 
-      let destroyed = false, enabled = false, lastCfg = null;
-      let userCollapsed = readStoredCollapsed(), userExpandedWidth = readStoredWidth();
+      let destroyed = false, enabled = false;
+      let userCollapsed = readStoredCollapsed(), userExpandedWidth = readStoredWidth(), hoverAutoExpand = readStoredHoverExpand();
       let autoCollapsed = false, dockSqueezed = false, narrowWidth = 0, tabCount = 0;
-      let hasBrowserHole = false, lastEffectiveCollapsed = false, lastEffectiveWidth = 0;
-      let internalMutating = false, unbinding = false, dispatchingHoleResize = false;
+      let hasBrowserHole = false, lastEffectiveCollapsed = false, lastEffectiveWidth = 0, initCloseSettled = false;
+      let internalMutating = false, unbinding = false;
       let activeTitleMutSet = null, activeStyleMutSet = null;
-      let boundHost = null, boundStrip = null, boundStripSlot = null, boundBody = null, styleEl = null, ownedRootAttr = false;
+      let boundHost = null, boundStrip = null, boundStripSlot = null, boundBody = null, lastTopClusterEl = null, ownedRootAttr = false;
 
-      const resizeSched = { id: null, isRaf: false };
       let prevMarked = new Map();
       const touchedNodes = new Set(), titleStamped = new Set();
       let lastCascadeId = '', lastTabKeySet = new Set(), lastTabElSet = new Set();
 
-      const getReqRaf = () => (isFn(win?.requestAnimationFrame) ? (fn) => win.requestAnimationFrame(fn) : isFn(G.requestAnimationFrame) ? (fn) => G.requestAnimationFrame(fn) : null);
-      const getCxlRaf = () => (isFn(win?.cancelAnimationFrame) ? (id) => win.cancelAnimationFrame(id) : isFn(G.cancelAnimationFrame) ? (id) => G.cancelAnimationFrame(id) : null);
-      const setT = (fn, ms) => (isFn(win?.setTimeout) ? win.setTimeout(fn, ms) : setTimeout(fn, ms));
-      const clrT = (id) => (isFn(win?.clearTimeout) ? win.clearTimeout(id) : clearTimeout(id));
-
-      function cancelScheduled(slot) {
-        if (slot.id === null) return;
-        const id = slot.id;
-        const wasRaf = slot.isRaf;
-        slot.id = null;
-        slot.isRaf = false;
-        if (wasRaf) { const cxl = getCxlRaf(); if (cxl) safe(() => cxl(id)); }
-        else safe(() => clrT(id));
-      }
+      const env = createVtabsEnvRuntime({
+        doc, win, explicitCssText,
+        getLangOpt: isFn(opts.getLang) ? opts.getLang : null,
+        getConfigOpt: isFn(opts.getConfig) ? opts.getConfig : null,
+        isDestroyed: () => destroyed,
+      });
+      const { getReqRaf, setT, clrT, cancelScheduled, resolveLang, resolveMotionTier, resolveCssText, resolveEnabled, dispatchHoleResizeNow, scheduleHoleResize } = env;
 
       const writeCssVarTracked = (el, name, val) => { if (setCssVar(el, name, val)) activeStyleMutSet?.add(el); };
       const clearCssVarTracked = (el, name) => { if (removeCssVar(el, name)) activeStyleMutSet?.add(el); };
@@ -101,6 +94,10 @@
             const nextW = ev && key === STORAGE_WIDTH_KEY && 'newValue' in ev ? parseStoredWidth(ev.newValue) : readStoredWidth();
             if (nextW !== userExpandedWidth) { userExpandedWidth = nextW; changed = true; }
           }
+          if (isClear || key === STORAGE_HOVER_EXPAND_KEY) {
+            const nextH = ev && key === STORAGE_HOVER_EXPAND_KEY && 'newValue' in ev ? ev.newValue === '1' : readStoredHoverExpand();
+            if (nextH !== hoverAutoExpand) { hoverAutoExpand = nextH; collapsedUxMgr?.onAutoExpandSettingChanged(hoverAutoExpand); changed = true; }
+          }
           if (changed) applyCollapseState(false, false, false);
         },
       });
@@ -125,7 +122,7 @@
       const resizeMgr = createDualTargetResizeManager({
         doc, win, getReqRaf, setT, cancelScheduled,
         isDestroyed: () => destroyed, isActive: () => !destroyed && enabled,
-        isDispatchingHoleResize: () => dispatchingHoleResize,
+        isDispatchingHoleResize: () => env.isDispatchingHoleResize(),
         getBoundHost: () => boundHost, getNarrowWidth: () => narrowWidth,
         setInitialWidthState: (w, nextAuto, nextDockSqueezed) => { narrowWidth = w; autoCollapsed = Boolean(nextAuto); dockSqueezed = Boolean(nextDockSqueezed); },
         scheduleSync: () => obsMgr.scheduleSync(),
@@ -146,76 +143,43 @@
         computeEffectiveWidth: (w) => computeEffectiveWidth(w),
         applyWidth: (w, allowZero) => applyWidth(w, allowZero),
         applyCollapseState: (f, s, sup) => applyCollapseState(f, s, sup),
+        onBeforeManualToggle: () => collapsedUxMgr.onBeforeManualToggle(),
+        toggleHoverAutoExpand: () => toggleHoverAutoExpand(),
         toggleCollapsed: () => toggleCollapsed(), resolveLang: () => resolveLang(),
         writeStoredCollapsed, writeStoredWidth,
         cancelGlideSession: () => motionMgr.cancelGlideSession(),
-        cancelResizeSched: () => cancelScheduled(resizeSched),
+        cancelResizeSched: () => env.cancelHoleResize(),
         dispatchHoleResizeNow: () => dispatchHoleResizeNow(),
         runInternalMut: (fn) => runInternalMut(fn),
         recordPrevMark: (el, attr) => recordMark(prevMarked, el, attr),
         deletePrevMark: (el, attr) => prevMarked.get(el)?.delete(attr),
       });
 
+      const collapsedUxMgr = createCollapsedUxManager({
+        doc, win, setT, clrT,
+        isActive: () => !destroyed && enabled, isDestroyed: () => destroyed,
+        isEffectiveCollapsed: () => Boolean(autoCollapsed || userCollapsed),
+        isAutoCollapsed: () => autoCollapsed, isSashDragging: () => sashMgr.isDragging(),
+        isHoverAutoExpandEnabled: () => hoverAutoExpand,
+        getUserExpandedWidth: () => userExpandedWidth, getNarrowWidth: () => narrowWidth,
+        measureHostWidth: () => resizeMgr.measureHostWidthForDrag(),
+        getBoundHost: () => boundHost, getBoundStrip: () => boundStrip, getTopClusterEl: () => lastTopClusterEl,
+        runInternalMut: (fn) => runInternalMut(fn),
+        recordPrevMark: (el, attr) => recordMark(prevMarked, el, attr),
+        deletePrevMark: (el, attr) => prevMarked.get(el)?.delete(attr),
+        writeCssVarTracked, clearCssVarTracked,
+        onHoverStateChanged: () => applyCollapseState(hasBrowserHole, false, false),
+      });
+
+      const styleMgr = createStyleManager({ doc, resolveCssText });
+
       function computeEffectiveWidth(hostWidth = narrowWidth) {
-        if (autoCollapsed || userCollapsed) return COLLAPSED_WIDTH_PX;
+        if (autoCollapsed || userCollapsed) {
+          return collapsedUxMgr?.isHoverExpanded() ? collapsedUxMgr.computeHoverWidth(hostWidth) : COLLAPSED_WIDTH_PX;
+        }
         return Math.round(clampNum(userExpandedWidth, MIN_EXPANDED_WIDTH_PX, computeMaxExpandedWidth(hostWidth)));
       }
 
-      function resolveLang() {
-        return (
-          (getLangOpt ? normalizeLang(safe(getLangOpt)) : '') ||
-          (lastCfg?.language ? normalizeLang(lastCfg.language) : '') ||
-          normalizeLang(ga(doc?.documentElement, 'data-ag-cs-lang')) ||
-          normalizeLang(doc?.documentElement?.lang) ||
-          normalizeLang(win?.navigator?.language || G.navigator?.language) ||
-          'en'
-        );
-      }
-
-      function resolveMotionTier() {
-        if (isReducedMotionActive(doc, win)) return 'off';
-        const rawAttr = ga(doc?.documentElement, 'data-ag-cs-motion');
-        if (rawAttr === 'off' || rawAttr === 'subtle' || rawAttr === 'standard' || rawAttr === 'ultra') return rawAttr;
-        const eng = win?.__agMotionEngine || G.__agMotionEngine;
-        const engTier = isFn(eng?.getMotionTier) ? safe(() => eng.getMotionTier()) : '';
-        if (engTier === 'off' || engTier === 'subtle' || engTier === 'standard' || engTier === 'ultra') return engTier;
-        return 'ultra';
-      }
-
-      function resolveCssText() {
-        if (explicitCssText !== null) return explicitCssText;
-        if (typeof win?.__agPrismSidePanelVtabsCss === 'string' && win.__agPrismSidePanelVtabsCss) return win.__agPrismSidePanelVtabsCss;
-        if (typeof G.__agPrismSidePanelVtabsCss === 'string' && G.__agPrismSidePanelVtabsCss) return G.__agPrismSidePanelVtabsCss;
-        return '';
-      }
-
-      function resolveEnabled(cfgArg) {
-        if (cfgArg && typeof cfgArg === 'object') lastCfg = cfgArg;
-        const htmlAttr = ga(doc?.documentElement, 'data-ag-cs-side-panel-vertical-tabs');
-        if (htmlAttr === 'off') return false;
-        const cfg = lastCfg || (getConfigOpt ? safe(getConfigOpt) : null) || null;
-        if (cfg && typeof cfg === 'object' && cfg.sidePanelVerticalTabs !== undefined) return isOnFlag(cfg.sidePanelVerticalTabs);
-        return htmlAttr === 'on';
-      }
-
-      function dispatchHoleResizeNow() {
-        if (!win || !isFn(win.dispatchEvent)) return;
-        dispatchingHoleResize = true;
-        try {
-          safe(() => {
-            const EvCtor = win.Event || G.Event;
-            win.dispatchEvent(isFn(EvCtor) ? new EvCtor('resize') : { type: 'resize' });
-          });
-        } finally { dispatchingHoleResize = false; }
-      }
-
-      function scheduleHoleResize() {
-        if (destroyed || !win || !isFn(win.dispatchEvent) || resizeSched.id !== null) return;
-        const fire = () => { resizeSched.id = null; resizeSched.isRaf = false; if (!destroyed) dispatchHoleResizeNow(); };
-        const req = getReqRaf();
-        if (req) { resizeSched.isRaf = true; resizeSched.id = req(fire); }
-        else { resizeSched.isRaf = false; resizeSched.id = setT(fire, 0); }
-      }
 
       function runInternalMut(fn) {
         const prev = internalMutating;
@@ -246,34 +210,34 @@
         }
       }
 
-      function ensureStyleInjected() {
-        if (!doc) return;
-        const css = resolveCssText();
-        const target = doc.head || doc.documentElement || doc.body;
-        if (!target) return;
-        let el = styleEl && styleEl.isConnected !== false ? styleEl : doc.getElementById?.(STYLE_ID) || qs(doc, '#' + STYLE_ID);
-        if (!el) {
-          el = doc.createElement('style');
-          el.id = STYLE_ID;
-          markOwned(el, false);
-          el.textContent = css;
-          target.appendChild(el);
-        } else {
-          markOwned(el, false);
-          if (css && el.textContent !== css) el.textContent = css;
-          if (el.isConnected === false) target.appendChild(el);
+      function syncTopClusterChrome(cluster, effectiveCollapsed, hoverExpanded, effW, markEl, unmarkEl) {
+        const el = cluster?.present ? cluster.el : null;
+        if (lastTopClusterEl && lastTopClusterEl !== el && !markEl) {
+          stripNodeVtabsAttrs(lastTopClusterEl, activeStyleMutSet);
+          prevMarked.delete(lastTopClusterEl);
         }
-        styleEl = el;
-      }
-
-      function removeStyleTag() {
-        if (styleEl) { removeEl(styleEl); styleEl = null; }
-        const orphan = doc?.getElementById?.(STYLE_ID) || qs(doc, '#' + STYLE_ID);
-        if (orphan) removeEl(orphan);
+        lastTopClusterEl = el;
+        const mark = markEl || ((node, attr, val = '1') => { setAttrIfChanged(node, attr, val); recordMark(prevMarked, node, attr); });
+        const unmark = unmarkEl || ((node, attr) => { if (ha(node, attr)) ra(node, attr); prevMarked.get(node)?.delete(attr); });
+        if (cluster?.present && boundStrip) {
+          mark(boundStrip, 'data-ag-vtabs-top-inset');
+          writeCssVarTracked(boundStrip, '--ag-vtabs-top-inset', (cluster.count >= 2 && effectiveCollapsed && !hoverExpanded) ? TOP_INSET_STACKED_CSS_VALUE : TOP_INSET_CSS_VALUE);
+        } else if (boundStrip) {
+          unmark(boundStrip, 'data-ag-vtabs-top-inset');
+          clearCssVarTracked(boundStrip, '--ag-vtabs-top-inset');
+        }
+        if (!el) return;
+        mark(el, ATTR_TOP_CLUSTER, '1');
+        if (effectiveCollapsed) mark(el, 'data-ag-vtabs-collapsed'); else unmark(el, 'data-ag-vtabs-collapsed');
+        if (hoverExpanded) { mark(el, ATTR_HOVER_EXPANDED); writeCssVarTracked(el, '--ag-vtabs-hover-w', `${effW}px`); }
+        else { unmark(el, ATTR_HOVER_EXPANDED); clearCssVarTracked(el, '--ag-vtabs-hover-w'); }
+        if (hasBrowserHole) mark(el, 'data-ag-vtabs-hole'); else unmark(el, 'data-ag-vtabs-hole');
+        writeCssVarTracked(el, '--ag-vtabs-w', `${effW}px`);
       }
 
       function applyCollapseState(forceNotifyHole, syncResizeNow, suppressHoleNotify) {
         const effectiveCollapsed = Boolean(autoCollapsed || userCollapsed);
+        const hoverExpanded = Boolean(effectiveCollapsed && collapsedUxMgr.isHoverExpanded());
         const maxW = computeMaxExpandedWidth(narrowWidth);
         const effW = computeEffectiveWidth(narrowWidth);
         const collapsedChanged = effectiveCollapsed !== lastEffectiveCollapsed;
@@ -284,21 +248,26 @@
         if (collapsedChanged || widthChanged) motionMgr.cancelGlideSession();
         if (!boundHost || !boundStrip) return;
         hasBrowserHole = detectBrowserHole(doc, boundHost, boundBody);
+        const cluster = resolveHostTopRightCluster(boundHost, doc);
 
         runInternalMut(() => {
           for (const el of [boundHost, boundStrip]) {
             writeCssVarTracked(el, '--ag-vtabs-w', `${effW}px`);
+            if (hoverExpanded) writeCssVarTracked(el, '--ag-vtabs-hover-w', `${effW}px`);
+            else clearCssVarTracked(el, '--ag-vtabs-hover-w');
             for (const [flag, attr] of [
               [effectiveCollapsed, 'data-ag-vtabs-collapsed'],
               [autoCollapsed, 'data-ag-vtabs-auto-collapsed'],
               [dockSqueezed, 'data-ag-vtabs-dock-yield'],
               [hasBrowserHole, 'data-ag-vtabs-hole'],
+              [hoverExpanded, ATTR_HOVER_EXPANDED],
             ]) {
               if (flag) { setAttrIfChanged(el, attr, '1'); recordMark(prevMarked, el, attr); }
               else { if (ha(el, attr)) ra(el, attr); prevMarked.get(el)?.delete(attr); }
             }
           }
-          sashMgr.syncToggleChrome(effectiveCollapsed, autoCollapsed);
+          syncTopClusterChrome(cluster, effectiveCollapsed, hoverExpanded, effW);
+          sashMgr.syncToggleChrome(effectiveCollapsed, autoCollapsed, hoverAutoExpand);
           sashMgr.syncSashChrome(effW, maxW);
         });
 
@@ -319,6 +288,7 @@
         autoCollapsed = nextAuto;
         dockSqueezed = nextDockSqueezed;
         if (autoCollapsed && sashMgr.isDragging()) sashMgr.finishDrag(false);
+        collapsedUxMgr.syncState();
         const nextEffW = computeEffectiveWidth(narrowWidth);
         if (
           autoChanged ||
@@ -340,7 +310,7 @@
         const hadBound = Boolean(boundHost || boundStrip || boundBody);
         const hadHole = Boolean(boundHost && (hasBrowserHole || detectBrowserHole(doc, boundHost, boundBody)));
         if (
-          !forceSweep && !hadBound && !styleEl && !sashMgr.getToggleHeadEl() && !sashMgr.getSashEl() &&
+          !forceSweep && !hadBound && !styleMgr.hasStyleEl() && !sashMgr.getToggleHeadEl() && !sashMgr.getSashEl() &&
           !sashMgr.hasDragState() && !motionMgr.hasTimersOrState() && !resizeMgr.hasActiveRo() &&
           !obsMgr.hasStripTextMo() && touchedNodes.size === 0 && titleStamped.size === 0 && !hostSubs.hasActiveSubscriptions()
         ) {
@@ -349,6 +319,7 @@
           return;
         }
         sashMgr.finishDrag(false);
+        collapsedUxMgr.detach();
         resizeMgr.disconnectRo();
         obsMgr.disconnectStripTextObserver();
         hostSubs.teardownAll();
@@ -361,7 +332,7 @@
             motionMgr.unmountGlideBar();
             sashMgr.unmountSash();
             sashMgr.unmountToggle();
-            removeStyleTag();
+            styleMgr.removeStyleTag();
             for (const el of touchedNodes) stripNodeVtabsAttrs(el, activeStyleMutSet);
             for (const el of titleStamped) stripNodeVtabsAttrs(el, activeStyleMutSet);
             prevMarked.clear();
@@ -373,7 +344,7 @@
             }
           });
         } finally { unbinding = prevUnbinding; }
-        boundHost = boundStrip = boundStripSlot = boundBody = null;
+        boundHost = boundStrip = boundStripSlot = boundBody = lastTopClusterEl = null;
         motionMgr.resetForUnbind();
         lastCascadeId = '';
         lastTabKeySet = new Set();
@@ -385,13 +356,14 @@
         hasBrowserHole = false;
         lastEffectiveCollapsed = false;
         lastEffectiveWidth = 0;
+        initCloseSettled = false;
         if (hadHole) dispatchHoleResizeNow();
       }
 
       function deactivate(forceSweep) {
         obsMgr.clearPending();
         obsMgr.cancelSync();
-        cancelScheduled(resizeSched);
+        env.cancelHoleResize();
         resizeMgr.cancelWinResize();
         obsMgr.disconnectObservers();
         obsMgr.bindStorageListener(false);
@@ -436,15 +408,18 @@
 
         resizeMgr.attachRo(host);
         obsMgr.attachStripTextObserver(strip);
+        collapsedUxMgr.attach(host, strip);
 
         const evaluated = evaluateAutoCollapse(host, resizeMgr.getEffectiveWidth());
         narrowWidth = evaluated.effW;
         autoCollapsed = evaluated.nextAuto;
         dockSqueezed = evaluated.nextDockSqueezed;
         if (autoCollapsed && sashMgr.isDragging()) sashMgr.finishDrag(false);
+        collapsedUxMgr.syncState();
 
         hasBrowserHole = detectBrowserHole(doc, host, body);
         const effectiveCollapsed = Boolean(autoCollapsed || userCollapsed);
+        const hoverExpanded = Boolean(effectiveCollapsed && collapsedUxMgr.isHoverExpanded());
         const maxW = computeMaxExpandedWidth(narrowWidth);
         const effW = computeEffectiveWidth(narrowWidth);
         const collapsedChanged = effectiveCollapsed !== lastEffectiveCollapsed;
@@ -472,26 +447,40 @@
         const currentTabEls = new Set();
         let nextActiveTab = null;
         let nextActiveCloseBtn = null;
+        let nextActiveStableId = '';
+        let nextActiveCanClose = false;
 
         for (let i = 0; i < tabs.length; i++) {
           const tab = tabs[i];
           const closeBtn = detectCloseButton(tab);
-          const visibleText = extractTextExcluding(tab, closeBtn);
-          const tabId = getTabId(tab, closeBtn);
-          const matchedRedux = matchReduxTab(tab, i, visibleText, tabs.length, reduxTabs, claimedReduxTabs, tabId, closeBtn);
-          const cat = classifyFromReduxTab(matchedRedux) || classifyFromDom(tab, closeBtn, visibleText, tabId);
+          const { auxBtns, actionNodes } = detectTabAuxActions(tab, closeBtn);
+          const skipNodes = closeBtn ? [closeBtn, ...actionNodes] : actionNodes;
+          const visibleText = extractTextExcluding(tab, skipNodes);
+          const tabId = getTabId(tab, skipNodes);
+          const matchedRedux = matchReduxTab(tab, i, visibleText, tabs.length, reduxTabs, claimedReduxTabs, tabId, skipNodes);
+          const cat = classifyFromReduxTab(matchedRedux) || classifyFromDom(tab, skipNodes, visibleText, tabId);
           catTotals[cat] = (catTotals[cat] || 0) + 1;
           const sqCascadeId = cat === 'btw' ? extractSideQuestionCascadeId(matchedRedux, tabId) : '';
           if (sqCascadeId) activeBtwSqIds.add(sqCascadeId);
           const stableId = String(tabId || safe(() => matchedRedux?.id || matchedRedux?.tabId) || '').trim();
           const runKey = stableId || tab;
           const active = isTabActive(tab, stripActiveTabId, reduxActiveTabId, tabId, closeBtn);
-          if (active && !nextActiveTab) { nextActiveTab = tab; nextActiveCloseBtn = closeBtn; }
+          const pinned = detectTabPinned(tab, matchedRedux, closeBtn, auxBtns);
+          const closeWraps = detectCloseWrapNodes(tab, closeBtn, pinned);
+          if (active && !nextActiveTab) {
+            nextActiveTab = tab;
+            nextActiveCloseBtn = closeBtn;
+            nextActiveStableId = stableId;
+            nextActiveCanClose = Boolean(!pinned && closeBtn);
+          }
           currentScopeKeys.add(stableId || `${cat}:${visibleText}:${i}`);
           currentRunKeys.add(runKey);
           currentTabEls.add(tab);
-          tabInfos.push({ tab, closeBtn, visibleText, matchedRedux, cat, sqCascadeId, stableId, runKey, active });
+          tabInfos.push({ tab, closeBtn, actionNodes, skipNodes, visibleText, matchedRedux, cat, sqCascadeId, stableId, runKey, active, pinned, closeWraps });
         }
+
+        collapsedUxMgr.onActiveTabChanged(nextActiveTab, nextActiveStableId, !initCloseSettled, nextActiveCanClose);
+        if (nextActiveTab) initCloseSettled = true;
 
         let scopeChanged = !wasMounted || hostChanged || stripChanged || Boolean(cascadeId && lastCascadeId && cascadeId !== lastCascadeId);
         if (!scopeChanged && lastTabKeySet.size > 0 && currentScopeKeys.size > 0) {
@@ -522,7 +511,7 @@
         const nextMarked = new Map();
         const stamp = (el, attr, val = '1') => { if (!el) return; setAttrIfChanged(el, attr, val); recordMark(nextMarked, el, attr); };
         const prevActiveBeforeSync = motionMgr.getPrevActiveTab();
-        const needTopInset = hasHostTopRightCluster(host, doc);
+        const cluster = resolveHostTopRightCluster(host, doc);
 
         runInternalMut(() => {
           const rootEl = doc?.documentElement;
@@ -530,15 +519,14 @@
             sa(rootEl, 'data-ag-cs-side-panel-vertical-tabs', 'on');
             ownedRootAttr = true;
           }
-          ensureStyleInjected();
+          styleMgr.ensureStyleInjected();
           stamp(host, 'data-ag-vtabs-host');
           stamp(strip, 'data-ag-vtabs-strip');
           stamp(body, 'data-ag-vtabs-body');
           writeCssVarTracked(host, '--ag-vtabs-w', `${effW}px`);
           writeCssVarTracked(strip, '--ag-vtabs-w', `${effW}px`);
-
-          if (needTopInset) { stamp(strip, 'data-ag-vtabs-top-inset'); writeCssVarTracked(strip, '--ag-vtabs-top-inset', TOP_INSET_CSS_VALUE); }
-          else clearCssVarTracked(strip, '--ag-vtabs-top-inset');
+          if (hoverExpanded) { writeCssVarTracked(host, '--ag-vtabs-hover-w', `${effW}px`); writeCssVarTracked(strip, '--ag-vtabs-hover-w', `${effW}px`); }
+          else { clearCssVarTracked(host, '--ag-vtabs-hover-w'); clearCssVarTracked(strip, '--ag-vtabs-hover-w'); }
 
           if (stripSlot && stripSlot !== strip) stamp(stripSlot, 'data-ag-vtabs-strip-slot');
           if (Array.isArray(stripWraps)) for (let i = 0; i < stripWraps.length; i++) stamp(stripWraps[i], 'data-ag-vtabs-strip-wrap');
@@ -548,6 +536,8 @@
           if (autoCollapsed) { stamp(host, 'data-ag-vtabs-auto-collapsed'); stamp(strip, 'data-ag-vtabs-auto-collapsed'); }
           if (dockSqueezed) { stamp(host, 'data-ag-vtabs-dock-yield'); stamp(strip, 'data-ag-vtabs-dock-yield'); }
           if (hasBrowserHole) { stamp(host, 'data-ag-vtabs-hole'); stamp(strip, 'data-ag-vtabs-hole'); }
+          if (hoverExpanded) { stamp(host, ATTR_HOVER_EXPANDED); stamp(strip, ATTR_HOVER_EXPANDED); }
+          syncTopClusterChrome(cluster, effectiveCollapsed, hoverExpanded, effW, stamp, (n, a) => nextMarked.get(n)?.delete(a));
           if (sashMgr.isDragging()) { stamp(host, 'data-ag-vtabs-dragging'); stamp(strip, 'data-ag-vtabs-dragging'); }
           const curGlide = motionMgr.getGlideSession();
           if (curGlide && curGlide.container === glideContainer) stamp(glideContainer, 'data-ag-vtabs-gliding');
@@ -558,13 +548,19 @@
           const catSeen = Object.create(null);
           for (let i = 0; i < tabInfos.length; i++) {
             const info = tabInfos[i];
-            const { tab, closeBtn, visibleText, cat, sqCascadeId, active } = info;
+            const { tab, closeBtn, actionNodes, skipNodes, visibleText, cat, sqCascadeId, active, pinned, closeWraps } = info;
             stamp(tab, 'data-ag-vtabs-tab');
-            if (active) stamp(tab, 'data-ag-vtabs-active');
+            if (active) {
+              stamp(tab, 'data-ag-vtabs-active');
+              if (!pinned && closeBtn && collapsedUxMgr.isTabCloseReady(tab)) stamp(tab, ATTR_CLOSE_READY);
+            }
+            if (pinned) stamp(tab, ATTR_PINNED);
             if (closeBtn) stamp(closeBtn, 'data-ag-vtabs-close');
-            if (!hasNonCloseIcon(tab, closeBtn)) stamp(tab, 'data-ag-vtabs-no-icon');
+            for (let j = 0; j < actionNodes.length; j++) stamp(actionNodes[j], ATTR_ACTION);
+            for (let j = 0; j < closeWraps.length; j++) stamp(closeWraps[j], ATTR_CLOSE_WRAP);
+            if (!hasNonCloseIcon(tab, skipNodes)) stamp(tab, 'data-ag-vtabs-no-icon');
 
-            const { labelEl, metaEls, iconWrappers } = inspectTabElements(tab, closeBtn);
+            const { labelEl, metaEls, iconWrappers } = inspectTabElements(tab, skipNodes);
             if (labelEl) stamp(labelEl, 'data-ag-vtabs-label');
             for (let j = 0; j < metaEls.length; j++) stamp(metaEls[j], 'data-ag-vtabs-meta');
             for (let j = 0; j < iconWrappers.length; j++) stamp(iconWrappers[j], 'data-ag-vtabs-icon');
@@ -607,9 +603,10 @@
             }
             if (!curAttrs) {
               removeOrdChips(el);
-              if (oldAttrs.has('data-ag-vtabs-host') || oldAttrs.has('data-ag-vtabs-strip') || oldAttrs.has('data-ag-vtabs-top-inset')) {
+              if (oldAttrs.has('data-ag-vtabs-host') || oldAttrs.has('data-ag-vtabs-strip') || oldAttrs.has('data-ag-vtabs-top-inset') || oldAttrs.has(ATTR_TOP_CLUSTER)) {
                 clearCssVarTracked(el, '--ag-vtabs-w');
                 clearCssVarTracked(el, '--ag-vtabs-top-inset');
+                clearCssVarTracked(el, '--ag-vtabs-hover-w');
               }
               touchedNodes.delete(el);
             }
@@ -625,7 +622,7 @@
           sashMgr.ensureToggleMounted(strip, effectiveCollapsed);
           sashMgr.ensureSashMounted(strip, isFlat, stripSlot);
           motionMgr.ensureGlideBarMounted(glideContainer);
-          sashMgr.syncToggleChrome(effectiveCollapsed, autoCollapsed);
+          sashMgr.syncToggleChrome(effectiveCollapsed, autoCollapsed, hoverAutoExpand);
           sashMgr.syncSashChrome(effW, maxW);
         });
 
@@ -652,6 +649,8 @@
           userCollapsed: Boolean(userCollapsed),
           autoCollapsed: active ? Boolean(autoCollapsed) : false,
           dockYieldAutoCollapsed: Boolean(active && dockSqueezed),
+          hoverAutoExpand: Boolean(hoverAutoExpand),
+          hoverExpanded: Boolean(active && (autoCollapsed || userCollapsed) && collapsedUxMgr.isHoverExpanded()),
           narrowWidth: active ? narrowWidth : 0,
           expandedWidth: userExpandedWidth,
           effectiveWidth: active ? computeEffectiveWidth(narrowWidth) : 0,
@@ -666,12 +665,26 @@
         if (destroyed || autoCollapsed) return getState();
         userCollapsed = Boolean(nextVal);
         writeStoredCollapsed(userCollapsed);
+        if (!userCollapsed) collapsedUxMgr.clearHoverExpand(true);
         applyCollapseState(false, false, false);
         return getState();
       }
 
       function toggleCollapsed() {
         return destroyed || autoCollapsed ? getState() : setCollapsed(!userCollapsed);
+      }
+
+      function setHoverAutoExpand(nextVal) {
+        if (destroyed) return getState();
+        hoverAutoExpand = Boolean(nextVal);
+        writeStoredHoverExpand(hoverAutoExpand);
+        collapsedUxMgr.onAutoExpandSettingChanged(hoverAutoExpand);
+        applyCollapseState(false, false, false);
+        return getState();
+      }
+
+      function toggleHoverAutoExpand() {
+        return destroyed ? getState() : setHoverAutoExpand(!hoverAutoExpand);
       }
 
       function setExpandedWidth(px) {
@@ -689,7 +702,12 @@
         if (destroyed) return getState();
         enabled = resolveEnabled(cfg);
         if (!enabled) { deactivate(false); return getState(); }
-        if (safe(() => isFn(storage?.getItem))) { userCollapsed = readStoredCollapsed(); userExpandedWidth = readStoredWidth(); }
+        if (safe(() => isFn(storage?.getItem))) {
+          userCollapsed = readStoredCollapsed();
+          userExpandedWidth = readStoredWidth();
+          hoverAutoExpand = readStoredHoverExpand();
+          collapsedUxMgr.onAutoExpandSettingChanged(hoverAutoExpand);
+        }
         obsMgr.bindStorageListener(true);
         obsMgr.bindVisibilityListener(true);
         resizeMgr.bindWinResizeListener(true);
@@ -708,67 +726,15 @@
         if (destroyed) return;
         destroyed = true;
         enabled = false;
+        collapsedUxMgr.destroy();
         deactivate(true);
-        lastCfg = null;
+        env.resetCfg();
       }
 
-      return { sync, setCollapsed, toggleCollapsed, setExpandedWidth, refresh, destroy, getState };
+      return { sync, setCollapsed, toggleCollapsed, setHoverAutoExpand, toggleHoverAutoExpand, setExpandedWidth, refresh, destroy, getState };
     }
 
-    let singletonCtl = null;
-
-    function resolveSingletonLang() {
-      const win = typeof window !== 'undefined' ? window : G;
-      const doc = win?.document || (typeof document !== 'undefined' ? document : null);
-      return normalizeLang(ga(doc?.documentElement, 'data-ag-cs-lang')) || normalizeLang(doc?.documentElement?.lang) || normalizeLang(win?.navigator?.language || G.navigator?.language) || 'en';
-    }
-
-    function singletonDestroy() {
-      if (singletonCtl) { safe(() => singletonCtl.destroy()); singletonCtl = null; }
-      else cleanupOrphanDom((typeof window !== 'undefined' ? window?.document : null) || G.document || null);
-    }
-
-    function singletonGetState() {
-      if (singletonCtl) return singletonCtl.getState();
-      return {
-        active: false, mounted: false, collapsed: false, userCollapsed: false, autoCollapsed: false,
-        dockYieldAutoCollapsed: false, narrowWidth: 0, expandedWidth: EXPANDED_WIDTH_PX, effectiveWidth: 0,
-        dragging: false, tabCount: 0, hasBrowserHole: false, lang: resolveSingletonLang(),
-      };
-    }
-
-    function singletonSync(cfg) {
-      const win = typeof window !== 'undefined' ? window : G;
-      const doc = win?.document || (typeof document !== 'undefined' ? document : null);
-      const htmlAttr = ga(doc?.documentElement, 'data-ag-cs-side-panel-vertical-tabs');
-      let effCfg = cfg !== undefined ? cfg : safe(() => (win || G).__agPrism?.getState?.()?.cfg) || null;
-      const hasCfgKey = Boolean(effCfg && typeof effCfg === 'object' && effCfg.sidePanelVerticalTabs !== undefined);
-      const shouldRun = htmlAttr !== 'off' && (hasCfgKey ? isOnFlag(effCfg.sidePanelVerticalTabs) : htmlAttr === 'on');
-      if (!shouldRun) { singletonDestroy(); return singletonGetState(); }
-      if (!singletonCtl) singletonCtl = createSidePanelVerticalTabsController({ win, doc });
-      return singletonCtl.sync(effCfg || { sidePanelVerticalTabs: 'on' });
-    }
-
-    function singletonSetCollapsed(nextVal) { return singletonCtl ? singletonCtl.setCollapsed(nextVal) : singletonGetState(); }
-    function singletonToggleCollapsed() { return singletonCtl ? singletonCtl.toggleCollapsed() : singletonGetState(); }
-    function singletonSetExpandedWidth(px) { return singletonCtl ? singletonCtl.setExpandedWidth(px) : singletonGetState(); }
-
-    safe(() => G.__agPrismSidePanelVtabs?.destroy?.());
-    if (G.window && G.window !== G) safe(() => G.window.__agPrismSidePanelVtabs?.destroy?.());
-
-    const api = {
-      STORAGE_COLLAPSED_KEY, STORAGE_WIDTH_KEY, STYLE_ID, NARROW_WIDTH_PX, EXPANDED_WIDTH_PX,
-      COLLAPSED_WIDTH_PX, MIN_EXPANDED_WIDTH_PX, MAX_EXPANDED_WIDTH_PX, SNAP_COLLAPSE_WIDTH_PX,
-      ALL_MARK_ATTRS, VTABS_I18N, normalizeLang,
-      createSidePanelVerticalTabsController,
-      sync: singletonSync, destroy: singletonDestroy, getState: singletonGetState,
-      setCollapsed: singletonSetCollapsed, toggleCollapsed: singletonToggleCollapsed,
-      setExpandedWidth: singletonSetExpandedWidth,
-    };
-
-    G.__agPrismSidePanelVtabs = api;
-    if (G.window && G.window !== G) G.window.__agPrismSidePanelVtabs = api;
-    return api;
+    return createVtabsSingletonFacade(ns, createSidePanelVerticalTabsController);
   }
 
   if (typeof __vtabsInit === 'function') {

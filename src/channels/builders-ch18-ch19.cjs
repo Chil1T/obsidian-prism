@@ -27,12 +27,14 @@ const CUSTOM_ASSETS_FILES = Object.freeze([
 const SIDE_PANEL_VTABS_ATTRS = Object.freeze([
   'data-ag-vtabs-host', 'data-ag-vtabs-body', 'data-ag-vtabs-body-slot', 'data-ag-vtabs-strip',
   'data-ag-vtabs-strip-slot', 'data-ag-vtabs-strip-wrap', 'data-ag-vtabs-list', 'data-ag-vtabs-wrap',
-  'data-ag-vtabs-actions', 'data-ag-vtabs-tab', 'data-ag-vtabs-close', 'data-ag-vtabs-label',
+  'data-ag-vtabs-actions', 'data-ag-vtabs-tab', 'data-ag-vtabs-close', 'data-ag-vtabs-close-wrap',
+  'data-ag-vtabs-close-ready', 'data-ag-vtabs-action', 'data-ag-vtabs-pinned', 'data-ag-vtabs-label',
   'data-ag-vtabs-meta', 'data-ag-vtabs-icon', 'data-ag-vtabs-no-icon', 'data-ag-vtabs-title',
-  'data-ag-vtabs-flat', 'data-ag-vtabs-collapsed', 'data-ag-vtabs-auto-collapsed', 'data-ag-vtabs-dock-yield',
-  'data-ag-vtabs-hole', 'data-ag-vtabs-dragging', 'data-ag-vtabs-cat', 'data-ag-vtabs-tone',
-  'data-ag-vtabs-ord', 'data-ag-vtabs-active', 'data-ag-vtabs-gliding', 'data-ag-vtabs-caustic',
-  'data-ag-vtabs-ready', 'data-ag-vtabs-top-inset', 'data-ag-vtabs-owned',
+  'data-ag-vtabs-flat', 'data-ag-vtabs-collapsed', 'data-ag-vtabs-auto-collapsed', 'data-ag-vtabs-hover-expanded',
+  'data-ag-vtabs-dock-yield', 'data-ag-vtabs-hole', 'data-ag-vtabs-dragging', 'data-ag-vtabs-cat',
+  'data-ag-vtabs-tone', 'data-ag-vtabs-ord', 'data-ag-vtabs-active', 'data-ag-vtabs-gliding',
+  'data-ag-vtabs-caustic', 'data-ag-vtabs-ready', 'data-ag-vtabs-top-inset', 'data-ag-vtabs-top-cluster',
+  'data-ag-vtabs-owned',
 ]);
 const VTABS_SWEEP_SEL = SIDE_PANEL_VTABS_ATTRS.map((a) => `[${a}]`).join(', ');
 
@@ -40,11 +42,11 @@ const SIDE_PANEL_VTABS_CLEANUP_BODY = `
   try { (window.__agPrismSidePanelVtabsPending || globalThis.__agPrismSidePanelVtabsPending)?.(); } catch {}
   try { (window.__agPrismSidePanelVtabs || globalThis.__agPrismSidePanelVtabs)?.destroy?.(); } catch {}
   try { document.getElementById?.('ag-prism-side-panel-vtabs-css')?.remove?.(); } catch {}
-  try { document.querySelectorAll?.('.ag-cs-vtabs-head, .ag-cs-vtabs-toggle, .ag-cs-vtabs-sash, .ag-cs-vtabs-glide-bar, .ag-cs-vtabs-ord, [data-ag-vtabs-owned="1"]')?.forEach?.((n) => n.remove?.()); } catch {}
+  try { document.querySelectorAll?.('.ag-cs-vtabs-head, .ag-cs-vtabs-toggle, .ag-cs-vtabs-hover-btn, .ag-cs-vtabs-sash, .ag-cs-vtabs-glide-bar, .ag-cs-vtabs-ord, [data-ag-vtabs-owned="1"]')?.forEach?.((n) => n.remove?.()); } catch {}
   try { document.querySelectorAll?.('[data-ag-vtabs-title="1"]')?.forEach?.((el) => { el.removeAttribute?.('title'); el.removeAttribute?.('data-ag-vtabs-title'); }); } catch {}
-  try { document.querySelectorAll?.('[data-ag-vtabs-host], [data-ag-vtabs-strip]')?.forEach?.((el) => { el.style?.removeProperty?.('--ag-vtabs-w'); el.style?.removeProperty?.('--ag-vtabs-top-inset'); }); } catch {}
-  try { document.documentElement?.style?.removeProperty?.('--ag-vtabs-w'); document.documentElement?.style?.removeProperty?.('--ag-vtabs-top-inset'); document.documentElement?.removeAttribute?.('data-ag-cs-side-panel-vertical-tabs'); } catch {}
-  try { document.querySelectorAll?.(${serializeJsonForEval(VTABS_SWEEP_SEL)})?.forEach?.((el) => { const ns = el.getAttributeNames?.(); if (Array.isArray(ns)) { for (let i = 0; i < ns.length; i++) if (ns[i].startsWith('data-ag-vtabs-')) el.removeAttribute?.(ns[i]); } else { ${serializeJsonForEval(SIDE_PANEL_VTABS_ATTRS)}.forEach((a) => el.removeAttribute?.(a)); } el.style?.removeProperty?.('--ag-vtabs-w'); el.style?.removeProperty?.('--ag-vtabs-top-inset'); }); } catch {}
+  try { document.querySelectorAll?.('[data-ag-vtabs-host], [data-ag-vtabs-strip], [data-ag-vtabs-top-cluster]')?.forEach?.((el) => { el.style?.removeProperty?.('--ag-vtabs-w'); el.style?.removeProperty?.('--ag-vtabs-hover-w'); el.style?.removeProperty?.('--ag-vtabs-top-inset'); }); } catch {}
+  try { document.documentElement?.style?.removeProperty?.('--ag-vtabs-w'); document.documentElement?.style?.removeProperty?.('--ag-vtabs-hover-w'); document.documentElement?.style?.removeProperty?.('--ag-vtabs-top-inset'); document.documentElement?.removeAttribute?.('data-ag-cs-side-panel-vertical-tabs'); } catch {}
+  try { document.querySelectorAll?.(${serializeJsonForEval(VTABS_SWEEP_SEL)})?.forEach?.((el) => { const ns = el.getAttributeNames?.(); if (Array.isArray(ns)) { for (let i = 0; i < ns.length; i++) if (ns[i].startsWith('data-ag-vtabs-')) el.removeAttribute?.(ns[i]); } else { ${serializeJsonForEval(SIDE_PANEL_VTABS_ATTRS)}.forEach((a) => el.removeAttribute?.(a)); } el.style?.removeProperty?.('--ag-vtabs-w'); el.style?.removeProperty?.('--ag-vtabs-hover-w'); el.style?.removeProperty?.('--ag-vtabs-top-inset'); }); } catch {}
   for (const k of ['__agPrismSidePanelVtabs', '__agPrismSidePanelVtabsCss', '__agPrismSidePanelVtabsPending']) { try { delete window[k]; } catch {} try { delete globalThis[k]; } catch {} }
 `.trim();
 
